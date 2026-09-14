@@ -182,23 +182,25 @@ test('Markdown conflict preserves draft and renders remote for merging',async({p
  await expect(page.getByLabel('Markdown 筆記內容')).toHaveValue('# 我的未同步筆記');
 });
 
-test('owner downloads RSA parameters; blocked tasks are excluded by default',async({page})=>{
+test('owner downloads RSA within series; blocked tasks remain gated',async({page})=>{
  await login(page,'yh-test');await page.goto('/study/#ctf');
+ await expect(page.locator('.series-card')).toHaveCount(7);
+ await page.getByRole('button',{name:/CRYPTO ·.*密碼學系列/}).click();
  await expect(page.getByLabel('作答條件')).toHaveValue('ready');
- await expect(page.locator('.subject-card')).toHaveCount(96);
  await page.getByLabel('搜尋題目或年度').fill('obligatory-rsa');
- await page.locator('.subject-card').click();
+ await page.getByRole('button',{name:'obligatory-rsa',exact:true}).click();
  await expect(page.getByText('原題為純文字參數題', {exact:false})).toBeVisible();
  const downloaded=page.waitForEvent('download');
  await page.getByRole('button',{name:'下載 obligatory-rsa-parameters.json （私人）',exact:true}).click();
  const file=await downloaded;expect(file.suggestedFilename()).toBe('obligatory-rsa-parameters.json');
- await expect(page.getByRole('button',{name:'下載 obligatory-rsa-parameters.txt （私人）',exact:true})).toBeVisible();
- await page.screenshot({path:'test-results/rsa-materials.png',fullPage:true});
  await page.getByRole('button',{name:'← 返回清單'}).click();
+ await expect(page.getByRole('heading',{name:'密碼學系列',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'全部系列',exact:true}).click();
+ await page.getByRole('button',{name:/WEB ·.*Web 安全系列/}).click();
  await page.getByLabel('搜尋題目或年度').fill('scp-terminal');
- await expect(page.locator('.subject-card')).toHaveCount(0);
+ await expect(page.locator('.series-question')).toHaveCount(0);
  await page.getByLabel('作答條件').selectOption('blocked');
- await page.locator('.subject-card').click();
+ await page.getByRole('button',{name:'scp-terminal',exact:true}).click();
  await expect(page.getByText('目前無法完整作答')).toBeVisible();
  await expect(page.getByRole('button',{name:'驗證旗標',exact:true})).toBeDisabled();
 });
@@ -211,4 +213,25 @@ test('restricted GSAT disappears from navigation and home',async({page})=>{
  await expect(page.getByRole('link',{name:'學測',exact:true})).toHaveCount(0);
  await page.goto('/study/#gsat');
  await expect(page.getByText('此帳號沒有可存取的學測資料。')).toBeVisible();
+});
+
+
+test('series are ordered by difficulty and preserve completed progress',async({page})=>{
+ await login(page,'yh-test');await page.goto('/study/#ctf');
+ await expect(page.locator('.series-card')).toHaveCount(7);
+ await page.screenshot({path:'test-results/ctf-series-desktop.png',fullPage:true});
+ await page.getByRole('button',{name:/CRYPTO ·.*密碼學系列/}).click();
+ const ranks=await page.locator('.series-question').evaluateAll(rows=>rows.map(r=>Number(r.getAttribute('data-difficulty-rank'))));
+ expect(ranks.length).toBeGreaterThan(1);expect(ranks).toEqual([...ranks].sort((a,b)=>a-b));
+ await page.getByLabel('搜尋題目或年度').fill('obligatory-rsa');
+ await page.getByRole('button',{name:'obligatory-rsa',exact:true}).click();
+ await page.getByLabel('練習狀態').selectOption('done');
+ await page.getByRole('button',{name:'保存進度',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('筆記已儲存');
+ await page.getByRole('button',{name:'← 返回清單'}).click();
+ await expect(page.locator('.series-question')).toContainText('已自評完成');
+ await page.setViewportSize({width:390,height:844});
+ await page.getByLabel('搜尋題目或年度').fill('');
+ await page.screenshot({path:'test-results/ctf-series-mobile.png',fullPage:true});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2)).toBe(false);
 });

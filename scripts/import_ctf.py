@@ -1,5 +1,5 @@
 """Read metadata only. Never import or execute code from challenge repositories."""
-import hashlib,json,re,subprocess
+import hashlib,json,re,subprocess,sys
 from pathlib import Path
 from urllib.parse import quote
 ROOT=Path(__file__).resolve().parents[1]; PRIVATE=ROOT/'data/private'; SOURCES=PRIVATE/'sources'
@@ -61,7 +61,11 @@ for item in items:
   item['sandbox_guide']='在伺服器 SSH 終端開啟隔離分析 shell：\npython3 /home/ubuntu/nex11/study/sandbox/offline.py '+item['id']+'\n附件位於 /challenge；工作目錄 /tmp；無外網，退出即清除。主機為 ARM，x86 ELF 動態執行需另用 x86 VM；仍可使用 file、strings 做靜態分析。'
 from audit_ctf import audit
 audit_report=audit(items,PRIVATE)
+sys.path.insert(0,str(ROOT))
+from ctf_series import assign_series
+assign_series(items,PRIVATE)
 print('Readiness:',audit_report['counts'])
-(PRIVATE/'ctf.json').write_text(json.dumps(items,ensure_ascii=False,indent=2))
+(PRIVATE/'ctf.json.tmp').write_text(json.dumps(items,ensure_ascii=False,indent=2))
+(PRIVATE/'ctf.json.tmp').replace(PRIVATE/'ctf.json')
 report={'total':len(items),'collections':{c:sum(i['collection']==c for i in items) for c in sorted({i['collection'] for i in items})},'modes':{m:sum(i['mode']==m for i in items) for m in sorted({i['mode'] for i in items})},'flag_gradable':sum(bool(i['flag_hashes']) for i in items),'missing_files':missing}
 (PRIVATE/'ctf-import-report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2));print(json.dumps(report,ensure_ascii=False))
