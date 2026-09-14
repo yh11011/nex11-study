@@ -1,0 +1,182 @@
+import { test, expect } from "@playwright/test";
+
+async function login(page: any, name = "student") {
+  await page.goto("/study/");
+  await page.getByLabel("帳號或 Email").fill(name);
+  await page.getByLabel("密碼", { exact: true }).fill("study-test-password");
+  await page.getByRole("button", { name: "進入 Study" }).click();
+  await expect(
+    page.getByRole("heading", { name: "今天，往前一點點。" }),
+  ).toBeVisible();
+  await expect(page.locator(".subject-card")).toHaveCount(12);
+}
+test("desktop: login, drafts, automatic grading, history and concept navigation", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await login(page);
+  await page.screenshot({
+    path: "test-results/study-home-desktop.png",
+    fullPage: true,
+  });
+  await page.locator(".subject-card").filter({ hasText: "數學 A" }).click();
+  await page.getByRole("button", { name: "開始練習", exact: true }).click();
+  await expect(page.locator(".question-panel")).toBeVisible();
+  await expect(page.locator(".question-image img").first()).toBeVisible();
+  await expect(page.getByText("參考答案", { exact: true })).toHaveCount(0);
+  await page
+    .locator(".option")
+    .filter({ has: page.locator("input[value]") })
+    .count();
+  await page.locator(".option").nth(3).click();
+  await page
+    .getByPlaceholder("記下思路，或卡住的地方…")
+    .fill("判斷象限再比較。");
+  await expect(page.locator(".save-status")).toContainText("已儲存");
+  await page.reload();
+  await expect(page.getByPlaceholder("記下思路，或卡住的地方…")).toHaveValue(
+    "判斷象限再比較。",
+  );
+  await expect(page.locator(".option input").nth(3)).toBeChecked();
+  await page.getByRole("button", { name: "提交答案", exact: true }).click();
+  await expect(page.locator(".result-banner")).toContainText("答對");
+  await page.screenshot({
+    path: "test-results/study-question-desktop.png",
+    fullPage: true,
+  });
+  await page.getByRole("link", { name: "同觀念再練" }).click();
+  await expect(page.getByLabel("知識點", { exact: true })).not.toHaveValue("");
+  await page.getByRole("link", { name: "作答紀錄", exact: true }).click();
+  await expect(page.locator(".history-row")).toHaveCount(1);
+  await page.locator(".history-row").first().click();
+  await expect(page.locator(".result-banner")).toContainText("答對");
+  expect(errors).toEqual([]);
+});
+test("mobile: written self-assessment, photo zoom, no horizontal overflow", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "mobile-student");
+  await page.screenshot({
+    path: "test-results/study-home-mobile.png",
+    fullPage: true,
+  });
+  await page.locator(".subject-card").filter({ hasText: "數學 A" }).click();
+  await page.getByRole("button", { name: "開始練習", exact: true }).click();
+  await expect(page.locator(".question-nav button")).toHaveCount(10);
+  await page.getByRole("button", { name: "前往第 5 題", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "你的答案" })).toBeVisible();
+  await page.getByRole("textbox", { name: "你的答案" }).fill("2");
+  await page.getByRole("button", { name: "提交答案", exact: true }).click();
+  await expect(page.locator(".result-banner")).toContainText("待自評");
+  await page.getByRole("button", { name: "部分正確", exact: true }).click();
+  await expect(page.locator(".result-banner")).toContainText("部分正確");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBeTruthy();
+  await page.screenshot({
+    path: "test-results/study-written-mobile.png",
+    fullPage: true,
+  });
+  await page.locator(".question-image").first().click();
+  await expect(page.getByRole("dialog", { name: "原題放大" })).toBeVisible();
+  await page.getByRole("button", { name: "關閉放大" }).click();
+  await page.getByRole("link", { name: "學習分析", exact: true }).click();
+  await expect(page.locator(".concept-row")).toContainText("部分 1");
+  await page.screenshot({
+    path: "test-results/study-analysis-mobile.png",
+    fullPage: true,
+  });
+});
+test("offline draft survives reload, and incomplete multi-select is wrong", async ({
+  page,
+  context,
+}) => {
+  await login(page, "offline-student");
+  await page.locator(".subject-card").filter({ hasText: "數學 A" }).click();
+  await page.getByRole("button", { name: "開始練習", exact: true }).click();
+  await page.getByRole("button", { name: "前往第 3 題", exact: true }).click();
+  await expect(page.locator(".question-image img")).toBeVisible();
+  await context.setOffline(true);
+  await page.locator(".option").first().click();
+  await page.getByPlaceholder("記下思路，或卡住的地方…").fill("離線筆記");
+  await expect(page.locator(".save-status")).toContainText("尚未同步");
+  await context.setOffline(false);
+  await expect(page.locator(".save-status")).toContainText("已儲存");
+  await page.reload();
+  // Resume selects first unanswered; return explicitly to the draft question.
+  await page.getByRole("button", { name: "前往第 3 題", exact: true }).click();
+  await expect(page.getByPlaceholder("記下思路，或卡住的地方…")).toHaveValue(
+    "離線筆記",
+  );
+  await page.getByRole("button", { name: "提交答案", exact: true }).click();
+  await expect(page.locator(".result-banner")).toContainText("答錯");
+});
+
+test("APCS exercises are answered and graded entirely inside Study", async ({ page }) => {
+  await login(page, "apcs-student");
+  await page.getByRole("link", {name:"資訊類",exact:true}).click();
+  await page.getByRole("button", {name:"APCS 程式識讀、演算法與資料結構"}).click();
+  await expect(page.locator(".subject-tabs .selected")).toContainText("APCS");
+  await page.getByRole("button", { name: "開始練習", exact: true }).click();
+  await expect(page.locator(".question-panel")).toContainText("APCS 類型練習");
+  await expect(page.locator(".question-panel a[target='_blank']")).toHaveCount(0);
+  await expect(page.locator(".option")).toHaveCount(4);
+  await page.locator(".option").first().click();
+  await page.getByRole("button", { name: "提交答案", exact: true }).click();
+  await expect(page.locator(".result-banner")).toBeVisible();
+  await expect(page.getByText("參考答案", { exact: true })).toBeVisible();
+});
+
+test('public GSAT and private CTF boundary', async ({page})=>{
+ await page.goto('/study/#gsat');
+ await expect(page.getByRole('heading',{name:'學測歷屆原卷'})).toBeVisible();
+ await expect(page.locator('.subject-card')).toHaveCount(35);
+ await page.locator('.subject-card').first().click();
+ await expect(page.getByRole('button',{name:'下載 試題內容'})).toBeVisible();
+ await expect(page.getByText('（私人）')).toHaveCount(0);
+ await login(page);
+ await page.goto('/study/#ctf');
+ await expect(page.getByText('CTF 題庫目前限 YH 個人帳號使用。')).toBeVisible();
+});
+
+test('Markdown autosave uses GitHub SHA',async({page})=>{
+ let content='# 初始\n',sha='a'.repeat(40),writes=0;
+ await page.route('**/study/api/notes',r=>r.fulfill({json:{repo:'test/vault',folder:'10-Notes',files:[{name:'筆記.md'}]}}));
+ await page.route('**/study/api/notes/*',async r=>{
+  if(r.request().method()==='PUT'){
+   const body=r.request().postDataJSON();expect(body.sha).toBe(sha);content=body.content;sha='b'.repeat(40);writes++;
+   await new Promise(resolve=>setTimeout(resolve,200));
+   await r.fulfill({json:{sha,commit:'test',synced:true}});
+  }else await r.fulfill({json:{name:'筆記.md',content,sha}});
+ });
+ await login(page);await page.goto('/study/#notes');
+ await page.getByRole('button',{name:'筆記.md',exact:true}).click();
+ await page.getByLabel('Markdown 筆記內容').fill('# 新內容\n\n測試自動同步');
+ await expect(page.getByRole('status')).toContainText('已同步 GitHub',{timeout:10000});
+ expect(writes).toBe(1);expect(content).toContain('測試自動同步');
+ await page.reload();await page.getByRole('button',{name:'筆記.md',exact:true}).click();
+ await expect(page.getByLabel('Markdown 筆記內容')).toHaveValue(content);
+});
+
+test('Markdown conflict preserves draft and renders remote for merging',async({page})=>{
+ let content='# GitHub 原稿',sha='a'.repeat(40);
+ await page.route('**/study/api/notes',r=>r.fulfill({json:{repo:'test/vault',folder:'10-Notes',files:[{name:'衝突.md'}]}}));
+ await page.route('**/study/api/notes/*',async r=>{
+  if(r.request().method()==='PUT') await r.fulfill({status:409,json:{detail:'GitHub 版本已變更'}});
+  else await r.fulfill({json:{name:'衝突.md',content,sha}});
+ });
+ await login(page);await page.goto('/study/#notes');await page.getByRole('button',{name:'衝突.md',exact:true}).click();
+ await page.getByLabel('Markdown 筆記內容').fill('# 我的未同步筆記');
+ content='# Obsidian 的新內容';sha='b'.repeat(40);
+ await expect(page.getByRole('status')).toContainText('GitHub 版本已變更',{timeout:10000});
+ await page.getByRole('button',{name:'讀取 GitHub 最新版本'}).click();
+ await expect(page.locator('pre.library-text')).toContainText('Obsidian 的新內容');
+ await expect(page.getByLabel('Markdown 筆記內容')).toHaveValue('# 我的未同步筆記');
+ await page.reload();await page.getByRole('button',{name:'衝突.md',exact:true}).click();
+ await expect(page.getByLabel('Markdown 筆記內容')).toHaveValue('# 我的未同步筆記');
+});

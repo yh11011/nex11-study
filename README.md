@@ -1,0 +1,86 @@
+# Study
+
+高二上一段九科與 APCS 類型練習網站：國語文、英語文、數學 A、數學 B、物理、化學、地科、歷史、公民、APCS。使用 nex11 auth 帳號，答案比對判分與非選題自評，無 AI 或外部 AI API。
+
+## 啟動
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+npm ci
+npm run build
+# 由服務環境提供與 auth 相同的 JWT_SECRET_KEY；不可將金鑰寫入版本控制。
+.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8160
+```
+
+本機入口 `http://127.0.0.1:8160/study/`。開發前端使用 `npm run dev`，代理到 8160。正式部署模板見 deploy/，同一主機使用 auth 的既有 EnvironmentFile，不複製金鑰。
+
+## 題庫維護
+
+```sh
+gh repo clone yh11011/obsidian-vault /path/to/source -- --depth=1
+.venv/bin/python scripts/build_bank.py --source /path/to/source
+.venv/bin/python scripts/extend_all_subjects.py --source /path/to/source
+.venv/bin/python scripts/add_apcs.py
+.venv/bin/python scripts/review_crops.py
+```
+
+題目及小題來源 ID 穩定，版本由內容雜湊生成；素材檔名亦包含來源與裁切雜湊。`data/catalog.json` 和 `data/import-report.json` 為可重建的題庫資料；`data/rendered/` 是必要的生成素材，部署時須保留。原始 PDF 不公開。`data/review/` 僅供本機核對，不由網站提供。
+
+`scripts/build_bank.py` 定義經檢查的答案、知識點、裁切座標與疑義。來源版本若變更，先重新檢視全部裁切與答案，再發布。`data/IMPORT_REPORT.md` 列出原卷清冊及待確認項目。正式題幹使用清晰 PDF 裁切；答案公式使用 KaTeX。來源文字抽取可能破壞公式，不能直接當正式內容。
+
+啟動時在交易內匯入題庫。舊版本及素材不可刪除，因歷史作答會使用；不更新既有作答的題目版本。停用題目不再新出題，歷史紀錄仍可查看。
+
+## 規則與 API
+
+所有 API（除 login、health）驗證 HS256 JWT、到期時間及 sub。
+
+- `GET /study/api/catalog`、`GET /study/api/questions`：範圍與安全題幹，不含正解。
+- `POST/GET /study/api/sessions`、`GET /study/api/sessions/{id}`：建立、列出與恢復練習。
+- `PUT /study/api/sessions/{id}/drafts/{qid}`：revision 樂觀鎖；衝突回傳 409。
+- `POST /study/api/sessions/{id}/attempts/{qid}`：submission_id 冪等提交。
+- `PATCH /study/api/attempts/{id}`：非選題自評、錯因標記；不能改寫自動判分。
+- `GET /study/api/history`、`GET /study/api/analytics`：私有作答與統計。
+- `GET /study/api/media/{qid}/{question|answer}/{index}`：需登入；答案素材須先提交該題。
+
+單選比對代碼，多選比對集合；部分選對仍判錯，不模擬倒扣。非選填答後自評，pending 不算錯。首次自動判分的不同題目少於 5 題顯示資料不足，至少 5 題且低於 70% 為優先複習。自評、重做、自信與手動錯因分開呈現；無能力診斷推論。
+
+## 驗證
+
+```sh
+.venv/bin/python -m pytest -q
+npx playwright install chromium
+npm run build
+npx playwright test
+```
+
+API 測試使用臨時資料庫與測試金鑰。瀏覽器測試啟動 8161 隔離服務與模擬登入，不操作真實帳號或正式作答資料。生產服務絕不能使用 `scripts/test_server.py`。
+
+## 部署、備份及復原
+
+公開入口 `https://nex11.me/study/`，Nginx 僅新增 `/study/` 路由到獨立 loopback 8160，不改動現有 Tunnel 或 DNS。正式服務 `study.service` 開機啟動。
+
+部署前備份 `data/study.db`（SQLite backup API，可安全處理 WAL）、題庫 JSON、必要素材及 Nginx 站台設定。正式資料庫僅存業務資料，不存密碼。執行 `scripts/backup.py` 產生含時間的備份。
+
+復原時停止 Study，保留當前資料庫副本，再使用 SQLite backup API 將選定備份還原；還原相應題庫與素材後啟動服務。若需撤回路由，只移除本次新增的 `/study` 與 `/study/` location；執行 `nginx -t` 通過後 reload。不要覆蓋其他服務後續修改的整份 Nginx 設定。
+
+檢查 `systemctl status study`、`journalctl -u study` 及 `/study/api/health`。未登入 `/study/api/catalog` 應為 401，SPA 與 hashed assets 應為 200。API 回應 no-store，hashed assets 才可長期快取。
+
+## 2026-09 學習系統擴充
+
+首頁三類：段考、學測、資訊（APCS / CTF），另有 Markdown 筆記。
+
+- `/study/#gsat`：匿名可讀完整學測原卷；111–115 年共 35 份、135 個 PDF。其他參考附件只供 YH。
+- `/study/#ctf`：277 題、分類／環境篩選、參賽附件、旗標比對、私有筆記與解答揭露紀錄；目前限 YH。
+- `/study/#notes`：YH 的 `yh11011/obsidian-vault/main/10-Notes` Markdown 編輯器。停筆 2 秒後寫 GitHub，SHA 衝突回 409 並保留草稿；無未存修改時每 15 秒更新遠端版本。圖片預覽不自動請求外網，HTML 不執行。Obsidian 本機端仍需既有 Git 同步工具拉取。
+- `GET /study/api/me`：Study 本地角色；YH 的 auth sub=1 已登記 admin。私人資源授權依 owner ID，不是所有 admin 或登入者。
+
+匯入腳本：`scripts/import_gsat.py`（需 requests / beautifulsoup4）、`scripts/import_ctf.py`（標準庫）。來源與清單保留於 `data/private`，不放 dist，也不提交版本控制。完整安全與授權判斷見 `docs/SOURCES_AND_RIGHTS.md`、`sandbox/README.md`。
+
+筆記後端使用既有 `gh` 系統帳號授權，由 CLI 透過 stdin 傳 JSON；不向瀏覽器傳送 GitHub token。固定 repo / branch / folder / owner 存於 `data/private/notes-config.json`。服務環境必須可讀相應 gh 授權。測試 mock GitHub，不寫正式 Vault。只提供 Markdown 讀寫，沒有刪除／任意 repository 操作 API。
+
+新增資料表只包含 Study 角色與 library_progress，不更動既有作答。遷移及回復計畫見 `docs/EXPANSION_PLAN.md`。所有 pytest 僅收集 `tests/`，避免執行下載題庫裡的測試檔。
+
+## 從 GitHub checkout 還原
+
+Repository 僅保存程式碼、匯入工具、測試和文件；`data/`（題庫內容、PDF、下載的 CTF repositories、角色設定、筆記設定及作答資料）不提交。新環境須依前述匯入指令重建，或從自己的私人備份還原 `data/`，並自行設定 JWT / GitHub 授權。依賴正式題庫的整合測試也需要先還原題庫資料；不能將未還原題庫的空白 checkout 當成已備妥完整內容的部署。
