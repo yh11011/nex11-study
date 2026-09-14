@@ -183,3 +183,15 @@ def test_all_subject_written_answer_page_is_protected_then_revealed(client):
     }).json()
     assert attempt['method']=='self' and attempt['reference_images']
     assert client.get(f"/study/api/media/{question['id']}/answer/0",headers=headers).status_code==200
+
+def test_login_forwards_to_existing_nex_auth(client,monkeypatch):
+    class Reply:
+        status_code=200
+        def json(self):return {'access_token':'test-token','user':{'username':'nex-user'}}
+    calls=[]
+    def post(url,**kwargs):calls.append((url,kwargs));return Reply()
+    monkeypatch.setattr(client.app_module.httpx,'post',post)
+    r=client.post('/study/api/login',json={'username_or_email':'nex-user','password':'test-password'})
+    assert r.status_code==200 and r.json()['user']['username']=='nex-user'
+    assert calls[0][0]==client.app_module.AUTH_URL+'/login'
+    assert calls[0][1]['json']['username_or_email']=='nex-user'

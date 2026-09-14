@@ -198,6 +198,8 @@ function formatAnswer(a: string | string[]) {
 function App() {
   const [token, setToken] = useState(localStorage.getItem("study_token") || "");
   const [route, setRoute] = useState(location.hash.slice(1) || "home");
+  const [access,setAccess]=useState<{gsat:boolean;ctf:boolean}|null>(null);
+  const [account,setAccount]=useState<{username:string;role:string}|null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null),
     [stats, setStats] = useState<Analytics>(emptyAnalytics),
     [sessions, setSessions] = useState<Summary[]>([]);
@@ -240,10 +242,11 @@ function App() {
   useEffect(() => {
     if (!token) return;
     let alive = true;
-    Promise.all([api("/catalog"), api("/analytics"), api("/sessions")])
-      .then(([c, a, s]) => {
+    Promise.all([api("/catalog"), api("/analytics"), api("/sessions"),api("/access"),api("/me")])
+      .then(([c, a, s, permissions, me]) => {
         if (alive) {
           setCatalog(c);
+          setAccess(permissions);setAccount(me);
           setStats(a);
           setSessions(s);
           setError("");
@@ -257,6 +260,8 @@ function App() {
   const login = (t: string) => {
     localStorage.setItem("study_token", t);
     setToken(t);
+    setAccess(null);setAccount(null);setCatalog(null);setStats(emptyAnalytics);setSessions([]);
+    if(location.hash==="#login")navigate("home");
     setExpired(false);
     setError("");
     setRefresh((v) => v + 1);
@@ -264,6 +269,7 @@ function App() {
   const logout = () => {
     localStorage.removeItem("study_token");
     setToken("");
+    setAccess(null);setAccount(null);
     setCatalog(null);
     setStats(emptyAnalytics);
     setSessions([]);
@@ -293,7 +299,7 @@ function App() {
             ["review", "錯題複習", RotateCcw],
             ["analytics", "學習分析", ChartNoAxesCombined],
             ["history", "作答紀錄", History],
-          ].map(([p, l, I]) => {
+          ].filter(([p]) => p !== "gsat" || access?.gsat).map(([p, l, I]) => {
             const Icon = I as typeof House;
             return (
               <a
@@ -348,10 +354,11 @@ function App() {
                 )[active] || "Study"}
           </span>
           <span className="term-tag">
-            <span /> 持續累積學習
+            {account ? `${account.username} · ${account.role === "admin" ? "管理員" : "nex11 帳號"}` : "nex11 帳號"}
+            {token ? <button onClick={logout}>登出／切換帳號</button> : <a href="#login">登入</a>}
           </span>
         </header>
-        {!token && active !== "gsat" ? (
+        {!token || active === "login" ? (
           <Login onLogin={login} />
         ) : (
           <div className="content">
@@ -360,11 +367,12 @@ function App() {
                 {error} <button onClick={updated}>重試</button>
               </div>
             )}
-            {(active === "gsat" || active === "ctf") && <Library track={active} api={api} token={token} />}
-            {active === "notes" && <Notes api={api} uid={uid} />}
+            {active === "gsat" && (access?.gsat ? <Library key={token+"gsat"} track="gsat" api={api} token={token}/> : <p>此帳號沒有可存取的學測資料。</p>)}
+            {active === "ctf" && <Library key={token+"ctf"} track="ctf" api={api} token={token} />}
+            {active === "notes" && <Notes key={uid} api={api} uid={uid} />}
             {active === "information" && <><h1>資訊類</h1><div className="subject-grid"><button className="subject-card" onClick={() => navigate("practice/APCS")}><h2>APCS</h2><p>程式識讀、演算法與資料結構</p></button><button className="subject-card" onClick={() => navigate("ctf")}><h2>CTF</h2><p>CSAW 題庫、旗標驗證與五日練習</p></button></div></>}
             {active === "home" && (
-              <Home stats={stats} catalog={catalog} sessions={sessions} />
+              <Home stats={stats} catalog={catalog} sessions={sessions} showGsat={Boolean(access?.gsat)} />
             )}
             {(active === "practice" || active === "review") && (
               <Practice
@@ -376,7 +384,7 @@ function App() {
             )}
             {active === "session" && (
               <SessionPage
-                key={route.split("/")[1]}
+                key={uid+"/"+route.split("/")[1]}
                 sid={route.split("/")[1]}
                 token={token}
                 uid={uid}
@@ -485,6 +493,7 @@ function Login({
   );
 }
 function Home({
+  showGsat,
   stats,
   catalog,
   sessions,
@@ -492,6 +501,7 @@ function Home({
   stats: Analytics;
   catalog: Catalog | null;
   sessions: Summary[];
+  showGsat:boolean;
 }) {
   const unfinished = sessions.find((s) => s.submitted < s.questions.length);
   return (
@@ -506,7 +516,7 @@ function Home({
           三大学習領域<span>按自己的目標前進</span>
         </div>
       </div>
-      <div className="subject-grid learning-tracks">{[["practice","段考","台中一中歷屆試題 · 九科練習"],["gsat","學測","官方原卷 · 年度與科目"],["information","資訊類","APCS · CTF 競賽練習"]].map(([p,t,d])=><button className="subject-card" key={p} onClick={()=>navigate(p)}><h2>{t}</h2><p>{d}</p></button>)}</div>
+      <div className="subject-grid learning-tracks">{[["practice","段考","台中一中歷屆試題 · 九科練習"],["gsat","學測","官方原卷 · 年度與科目"],["information","資訊類","APCS · CTF 競賽練習"]].filter(([p])=>p!=="gsat"||showGsat).map(([p,t,d])=><button className="subject-card" key={p} onClick={()=>navigate(p)}><h2>{t}</h2><p>{d}</p></button>)}</div>
       <section className="hero">
         <div>
           <span className="pill">專注練習 · 累積理解</span>

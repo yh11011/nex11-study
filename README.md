@@ -84,3 +84,13 @@ API 測試使用臨時資料庫與測試金鑰。瀏覽器測試啟動 8161 隔�
 ## 從 GitHub checkout 還原
 
 Repository 僅保存程式碼、匯入工具、測試和文件；`data/`（題庫內容、PDF、下載的 CTF repositories、角色設定、筆記設定及作答資料）不提交。新環境須依前述匯入指令重建，或從自己的私人備份還原 `data/`，並自行設定 JWT / GitHub 授權。依賴正式題庫的整合測試也需要先還原題庫資料；不能將未還原題庫的空白 checkout 當成已備妥完整內容的部署。
+
+## 2026-09-14 作答條件與登入修正
+
+Study 全部學習入口現在先使用既有 nex11 帳號登入（包含學測）；`/study/api/access` 依目前題庫可见性決定學測入口是否顯示。現有官方完整原卷仍供 nex11 帳號閱讀，受限答案僅供 YH。若資料本身設為 owner，非擁有者清單、導覽與直接檔案 API 均不可存取。手機頂列可確認帳號並登出／切換。
+
+CTF 匯入會呼叫 `scripts/audit_ctf.py` 核對每題的題幹、參賽附件、SHA256 與環境條件，產生 `data/private/ctf-readiness-report.json`。目前 96 題資料備齊、2 題須先啟動已驗證沙盒、179 題尚未可作答。預設只顯示資料備齊題目；未就緒題仍可查閱缺漏原因，不允許提交旗標。這是材料／環境檢查，不代表每一道題都已解出。
+
+`obligatory-rsa` 已依原始數值修正密文名稱 ct1/ct2，提供不含解答的 JSON／文字附件；匯入及測試會獨立驗證兩組 RSA 密文可還原同一旗標並重新加密吻合。補回 CSAW 的 7 題參賽 handout（不散布 infra 的旗標、解答或禁止提供的源碼）。`scripts/recover_forensings.py` 可從主辦方指定來源下載缺失的約 416 MB 鑑識 ZIP，核對固定 SHA256 且不解壓、不執行；來源檔案和下載證據保存在私人 data/recovered。
+
+候選前端可用 `npm run build -- --outDir /tmp/study-candidate-build` 建置，再以 `STUDY_DIST=/tmp/study-candidate-build npx playwright test` 驗證，通過才發布到 dist。

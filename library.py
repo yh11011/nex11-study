@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import Depends,Header,HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel,Field
+from jose import jwt
 
 class Progress(BaseModel):
     status: Literal['new','working','done']='working'
@@ -43,17 +44,22 @@ def install(app,db,user,root):
                 p=c.execute('SELECT status,note,minutes,solved,revealed,updated FROM library_progress WHERE user_id=? AND item_id=?',(uid,item['id'])).fetchone()
                 out['progress']=dict(p) if p else None
         return out
+    @app.get('/study/api/access')
+    def access(uid=Depends(optional)):
+        items=all_items()
+        return {'authenticated':uid is not None,'gsat':bool(uid and any(i['track']=='gsat' and allowed(i,uid) for i in items)), 'ctf':bool(uid and any(i['track']=='ctf' and allowed(i,uid) for i in items))}
     @app.get('/study/api/me')
-    def me(uid=Depends(user)):
+    def me(uid=Depends(user),authorization:str=Header(default='')):
         with db() as c:r=c.execute('SELECT role FROM study_roles WHERE user_id=?',(uid,)).fetchone()
-        return {'id':uid,'role':r['role'] if r else 'student'}
+        claims=jwt.get_unverified_claims(authorization[7:]) # user dependency already verified this token
+        return {'id':uid,'role':r['role'] if r else 'student','username':claims.get('username') or claims.get('display_name') or uid}
     @app.get('/study/api/library')
-    def listing(track:Literal['gsat','ctf']='gsat',uid=Depends(optional)):
+    def listing(track:Literal['gsat','ctf']='gsat',uid=Depends(user)):
         return [safe(i,uid) for i in all_items() if i['track']==track and allowed(i,uid)]
     @app.get('/study/api/library/{iid}')
-    def detail(iid:str,uid=Depends(optional)):return safe(get(iid,uid),uid)
+    def detail(iid:str,uid=Depends(user)):return safe(get(iid,uid),uid)
     @app.get('/study/api/library/{iid}/files/{index}')
-    def download(iid:str,index:int,uid=Depends(optional)):
+    def download(iid:str,index:int,uid=Depends(user)):
         item=get(iid,uid)
         if index<0 or index>=len(item['assets']):raise HTTPException(404)
         a=item['assets'][index]
@@ -72,7 +78,9 @@ def install(app,db,user,root):
         return {'saved':True}
     @app.post('/study/api/library/{iid}/flag')
     def submit(iid:str,body:Flag,uid=Depends(user)):
-        item=get(iid,uid);hashes=item.get('flag_hashes',[])
+        item=get(iid,uid)
+        if item.get('readiness')=='blocked':raise HTTPException(409,'這題尚未具備完整作答條件，請先查看缺漏說明')
+        hashes=item.get('flag_hashes',[])
         if not hashes:raise HTTPException(422,'這題沒有可靠的參考旗標，請用筆記自評')
         correct=any(hmac.compare_digest(hashlib.sha256(body.flag.strip().encode()).hexdigest(),h) for h in hashes)
         with db() as c:

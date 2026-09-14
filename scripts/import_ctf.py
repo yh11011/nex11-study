@@ -18,6 +18,10 @@ for repo,url in [('csaw2025','https://github.com/osirislab/CSAW-CTF-2025-Quals-P
    folder=base/meta['path'];q=json.loads((folder/'challenge.json').read_text());files=[]
    for f in q.get('files',[]):
     a=asset(folder/f,folder)
+    recovered=PRIVATE/'recovered/forensings.zip'
+    if not a and key=='2023f-for-forensings' and f=='forensings.zip' and recovered.is_file():
+     a=asset(recovered,recovered.parent)
+     a['source_url']='https://github.com/osirislab/CSAW-CTF-2023-Finals/blob/main/forensics/forensings/link_to_the_zip_file.txt'
     if a:files.append(a)
     else:missing.append(str(folder/f))
    service=bool(q.get('compose') or list(folder.glob('*compose*')))
@@ -55,6 +59,9 @@ for item in items:
   item['sandbox_guide']=f'在伺服器 SSH 終端執行：\npython3 /home/ubuntu/nex11/study/sandbox/run.py {name} --port {port}\n\n在自己的電腦另開終端：\nssh -N -L {port}:127.0.0.1:{port} <你的 SSH 主機別名>\n\n'+(f'瀏覽器開啟 http://127.0.0.1:{port}' if port==18700 else f'連線：nc 127.0.0.1:{port}')+'\n90 分鐘後自動停止；再次執行可重置。'
  elif item['mode']=='offline' and item['assets']:
   item['sandbox_guide']='在伺服器 SSH 終端開啟隔離分析 shell：\npython3 /home/ubuntu/nex11/study/sandbox/offline.py '+item['id']+'\n附件位於 /challenge；工作目錄 /tmp；無外網，退出即清除。主機為 ARM，x86 ELF 動態執行需另用 x86 VM；仍可使用 file、strings 做靜態分析。'
+from audit_ctf import audit
+audit_report=audit(items,PRIVATE)
+print('Readiness:',audit_report['counts'])
 (PRIVATE/'ctf.json').write_text(json.dumps(items,ensure_ascii=False,indent=2))
 report={'total':len(items),'collections':{c:sum(i['collection']==c for i in items) for c in sorted({i['collection'] for i in items})},'modes':{m:sum(i['mode']==m for i in items) for m in sorted({i['mode'] for i in items})},'flag_gradable':sum(bool(i['flag_hashes']) for i in items),'missing_files':missing}
 (PRIVATE/'ctf-import-report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2));print(json.dumps(report,ensure_ascii=False))

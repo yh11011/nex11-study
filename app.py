@@ -390,7 +390,7 @@ install_notes(app, user, ROOT)
 
 @app.get('/study/{path:path}')
 def frontend(path:str):
-    dist=ROOT/'dist'; target=(dist/path).resolve()
+    dist=Path(os.environ.get('STUDY_DIST',ROOT/'dist')); target=(dist/path).resolve()
     if target.is_relative_to(dist.resolve()) and target.is_file():
         return FileResponse(target,headers={'Cache-Control':'public, max-age=31536000, immutable' if path.startswith('assets/') else 'no-cache'})
     if path.startswith(('api/','assets/')): raise HTTPException(404)

@@ -132,14 +132,15 @@ test("APCS exercises are answered and graded entirely inside Study", async ({ pa
   await expect(page.getByText("參考答案", { exact: true })).toBeVisible();
 });
 
-test('public GSAT and private CTF boundary', async ({page})=>{
+test('nex login, GSAT and private CTF boundary', async ({page})=>{
  await page.goto('/study/#gsat');
+ await expect(page.getByRole('heading',{name:'使用 nex11 帳號登入'})).toBeVisible();
+ await login(page);await page.goto('/study/#gsat');
  await expect(page.getByRole('heading',{name:'學測歷屆原卷'})).toBeVisible();
  await expect(page.locator('.subject-card')).toHaveCount(35);
  await page.locator('.subject-card').first().click();
  await expect(page.getByRole('button',{name:'下載 試題內容'})).toBeVisible();
  await expect(page.getByText('（私人）')).toHaveCount(0);
- await login(page);
  await page.goto('/study/#ctf');
  await expect(page.getByText('CTF 題庫目前限 YH 個人帳號使用。')).toBeVisible();
 });
@@ -179,4 +180,35 @@ test('Markdown conflict preserves draft and renders remote for merging',async({p
  await expect(page.getByLabel('Markdown 筆記內容')).toHaveValue('# 我的未同步筆記');
  await page.reload();await page.getByRole('button',{name:'衝突.md',exact:true}).click();
  await expect(page.getByLabel('Markdown 筆記內容')).toHaveValue('# 我的未同步筆記');
+});
+
+test('owner downloads RSA parameters; blocked tasks are excluded by default',async({page})=>{
+ await login(page,'yh-test');await page.goto('/study/#ctf');
+ await expect(page.getByLabel('作答條件')).toHaveValue('ready');
+ await expect(page.locator('.subject-card')).toHaveCount(96);
+ await page.getByLabel('搜尋題目或年度').fill('obligatory-rsa');
+ await page.locator('.subject-card').click();
+ await expect(page.getByText('原題為純文字參數題', {exact:false})).toBeVisible();
+ const downloaded=page.waitForEvent('download');
+ await page.getByRole('button',{name:'下載 obligatory-rsa-parameters.json （私人）',exact:true}).click();
+ const file=await downloaded;expect(file.suggestedFilename()).toBe('obligatory-rsa-parameters.json');
+ await expect(page.getByRole('button',{name:'下載 obligatory-rsa-parameters.txt （私人）',exact:true})).toBeVisible();
+ await page.screenshot({path:'test-results/rsa-materials.png',fullPage:true});
+ await page.getByRole('button',{name:'← 返回清單'}).click();
+ await page.getByLabel('搜尋題目或年度').fill('scp-terminal');
+ await expect(page.locator('.subject-card')).toHaveCount(0);
+ await page.getByLabel('作答條件').selectOption('blocked');
+ await page.locator('.subject-card').click();
+ await expect(page.getByText('目前無法完整作答')).toBeVisible();
+ await expect(page.getByRole('button',{name:'驗證旗標',exact:true})).toBeDisabled();
+});
+
+test('restricted GSAT disappears from navigation and home',async({page})=>{
+ await login(page);
+ await page.route('**/study/api/access',r=>r.fulfill({json:{authenticated:true,gsat:false,ctf:false}}));
+ await page.reload();
+ await expect(page.locator('.subject-card')).toHaveCount(11);
+ await expect(page.getByRole('link',{name:'學測',exact:true})).toHaveCount(0);
+ await page.goto('/study/#gsat');
+ await expect(page.getByText('此帳號沒有可存取的學測資料。')).toBeVisible();
 });
