@@ -21,6 +21,10 @@ DEFAULT_DB = ROOT / "data" / "study.db"
 ANSWER_MARKERS = ("參考答案", "試題答案", "試題詳解", "簡答對照表", "正確答案")
 GENERIC_PROMPTS = ("請依原題作答", "請依下方原卷作答", "來源逐題文字不完整", "來源文字不完整")
 CONTEXT_CUES = ("依據甲文", "依據乙文", "根據上文", "依據上文", "根據本文", "根據文章", "由上文", "上述文章")
+ANSWER_SNIPPET = re.compile(
+    r"^\s*(?:第\s*)?\d{1,3}\s*[.．、]\s*(?:答案\s*[:：]?\s*)?[（(]?[A-E1-5][）)]?\s*[。．，,；;：:]",
+    re.I,
+)
 
 
 def compact(text: str) -> str:
@@ -50,6 +54,8 @@ def audit_question(q: dict) -> list[str]:
         problems.append("題幹只有題號／標點")
     if any(marker in body for marker in ANSWER_MARKERS):
         problems.append("題幹混入答案／詳解標記")
+    if ANSWER_SNIPPET.search(body):
+        problems.append("題幹疑似只有答案選項與解析，不是原始問題")
     if any(marker in body for marker in GENERIC_PROMPTS):
         problems.append("題幹仍是圖片／原卷提示文字，不是正式題目")
     if q.get("text_status") == "image_fallback":
@@ -75,10 +81,7 @@ def audit_question(q: dict) -> list[str]:
     else:
         problems.append(f"未知 kind={kind!r}")
 
-    # A short dependent prompt such as "依據甲文" is usually unusable when the
-    # shared passage was lost during segmentation. Long bodies are allowed because
-    # they normally contain the passage followed by the dependent question.
-    if any(cue in body for cue in CONTEXT_CUES) and len(dense) < 350:
+    if any(cue in body for cue in CONTEXT_CUES) and len(dense) < 250:
         problems.append("題目引用前文但題幹過短，疑似缺少共用文章")
 
     return problems
