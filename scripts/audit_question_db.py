@@ -4,7 +4,7 @@ Run after rebuilding the catalog and restarting (or otherwise calling import_cat
 so this script examines exactly what the Study API will read from
 question_versions.content.
 
-Exit code 0 means every active ready question passed the structural checks.  Exit
+Exit code 0 means every active ready question passed the structural checks. Exit
 code 1 means at least one ready question should not be served until repaired.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ import argparse
 import json
 import re
 import sqlite3
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,6 +42,7 @@ def audit_question(q: dict) -> list[str]:
     options = [str(value) for value in q.get("options") or []]
     correct = [str(value) for value in q.get("correct") or []]
     grading = q.get("grading") or ("auto" if kind in ("single", "multiple") and correct else "self")
+    labels = option_labels(body)
 
     if len(dense) < 12:
         problems.append("題幹過短或為空")
@@ -57,7 +58,6 @@ def audit_question(q: dict) -> list[str]:
     if kind in ("single", "multiple"):
         if len(options) < 2:
             problems.append("選擇題沒有足夠選項")
-        labels = option_labels(body)
         if labels and not labels.issubset(set(options)):
             problems.append("題幹選項與 options 欄位不一致")
         if grading == "auto":
@@ -70,11 +70,13 @@ def audit_question(q: dict) -> list[str]:
     elif kind == "written":
         if options:
             problems.append("非選題卻帶有選項，可能分類錯誤")
+        if len(labels) >= 3:
+            problems.append("題幹明顯含完整選項但 kind=written，可能被誤判為非選題")
     else:
         problems.append(f"未知 kind={kind!r}")
 
     # A short dependent prompt such as "依據甲文" is usually unusable when the
-    # shared passage was lost during segmentation.  Long bodies are allowed because
+    # shared passage was lost during segmentation. Long bodies are allowed because
     # they normally contain the passage followed by the dependent question.
     if any(cue in body for cue in CONTEXT_CUES) and len(dense) < 350:
         problems.append("題目引用前文但題幹過短，疑似缺少共用文章")
