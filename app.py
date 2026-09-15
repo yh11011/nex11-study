@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, HTTPException, Header, Response
 from fastapi.responses import FileResponse
 from jose import jwt, JWTError
 from pydantic import BaseModel, Field
+from scripts.audit_question_db import audit_question
 
 ROOT = Path(__file__).parent
 DB_PATH = Path(os.environ.get('STUDY_DB', ROOT / 'data/study.db'))
@@ -72,7 +73,15 @@ def import_catalog():
     catalog = json.loads(CATALOG_PATH.read_text())
     with db() as c:
         c.execute('UPDATE question_versions SET active=0')
-        for q in catalog['questions']:
+        for original in catalog['questions']:
+            q = dict(original)
+            if q.get('status') == 'ready':
+                problems = audit_question(q)
+                if problems:
+                    q['status'] = 'disputed'
+                    prior = str(q.get('issue', '')).strip()
+                    guard = '匯入檢查未通過：' + '；'.join(problems)
+                    q['issue'] = (prior + '；' + guard).strip('；') if prior else guard
             payload = json.dumps(q, ensure_ascii=False, sort_keys=True)
             version = hashlib.sha256(payload.encode()).hexdigest()[:16]
             qid = q['source_id'] + '-' + version
@@ -369,7 +378,6 @@ def history(uid=Depends(user)):
         return [attempt_output(c,r) for r in c.execute('SELECT * FROM attempts WHERE user_id=? ORDER BY created DESC LIMIT 300',(uid,))]
 
 
-@app.get('/study/api/analytics')
 def analytics(uid=Depends(user)):
     with db() as c:
         rows=records(c,uid); first,latest,groups=metrics(rows)
