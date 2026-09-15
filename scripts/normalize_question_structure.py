@@ -8,8 +8,8 @@ simple "is this text non-empty?" checks:
 * shared reading passages are occasionally appended to the *preceding* Markdown
   file (for example question 14 contains the passage for questions 15-16).
 
-This pass repairs those structural issues in data/catalog.json.  It never invents
-an answer.  Choice questions without a known key remain answerable and are marked
+This pass repairs those structural issues in data/catalog.json. It never invents
+an answer. Choice questions without a known key remain answerable and are marked
 `grading=record`, which means the submitted choice is saved but not auto-graded.
 """
 from __future__ import annotations
@@ -40,6 +40,11 @@ def section(text: str, heading: str) -> str:
     return match.group(1).strip() if match else ""
 
 
+def context(text: str) -> str:
+    match = re.search(r"^### 【題組情境 / 題幹說明】\s*$\n(.*?)(?=\n---|\n## 題目內容)", text, re.M | re.S)
+    return match.group(1).strip() if match else ""
+
+
 def metadata(text: str, name: str, fallback: str = "") -> str:
     match = re.search(rf"^- \*\*{re.escape(name)}\*\*：(.*)$", text, re.M)
     return plain(match.group(1)) if match else fallback
@@ -64,7 +69,8 @@ def normalize_body(body: str) -> str:
 # The shared passage starts at the marker and belongs to the numbered range that
 # follows, not to the question whose file happens to contain it.
 SHARED_RANGE = re.compile(
-    r"(?mi)^(第\s*(\d{1,3})\s*(?:[-－–—~～]|至|到)\s*(\d{1,3})\s*(?:題)?[^\n]{0,50}(?:閱讀題組|題組|閱讀)[^\n]*)(?:\n|$)"
+    r"^(第\s*(\d{1,3})\s*(?:[-－–—~～]|至|到)\s*(\d{1,3})\s*(?:題)?[^\n]{0,50}(?:閱讀題組|題組|閱讀)[^\n]*)(?:\n|$)",
+    re.M | re.I,
 )
 
 
@@ -74,9 +80,6 @@ def split_trailing_shared_context(body: str) -> tuple[str, dict[int, str]]:
     matches = list(SHARED_RANGE.finditer(body))
     if not matches:
         return body, {}
-    # Source defects observed in the vault put the next group's marker near the end
-    # of the preceding question.  Only split a marker whose target starts after the
-    # current question's own text; taking the final marker avoids headings in stems.
     match = matches[-1]
     start, end = int(match.group(2)), int(match.group(3))
     if start > end or end - start > 20:
@@ -87,17 +90,20 @@ def split_trailing_shared_context(body: str) -> tuple[str, dict[int, str]]:
 
 
 def option_labels(body: str) -> list[str]:
+    alpha_pattern = re.compile(r"^\s*(?:[（(]([A-E])[）)]|([A-E])[.．、])\s*", re.M | re.I)
     labels: list[str] = []
-    for label in re.findall(r"(?m)^\s*[（(]?([A-E])[）)]\s*|(?m)^\s*([A-E])\s*[.．、]\s*", body, re.I):
-        value = next((part for part in label if part), "").upper()
-        if value and value not in labels:
+    for match in alpha_pattern.finditer(body):
+        value = (match.group(1) or match.group(2)).upper()
+        if value not in labels:
             labels.append(value)
     if len(labels) >= 2:
         return labels
+
+    digit_pattern = re.compile(r"^\s*(?:[（(]([1-5])[）)]|([1-5])[.．、])\s*", re.M)
     labels = []
-    for label in re.findall(r"(?m)^\s*[（(]([1-5])[）)]\s*|(?m)^\s*([1-5])\s*[.．、]\s*", body):
-        value = next((part for part in label if part), "")
-        if value and value not in labels:
+    for match in digit_pattern.finditer(body):
+        value = match.group(1) or match.group(2)
+        if value not in labels:
             labels.append(value)
     return labels if len(labels) >= 2 else []
 
@@ -109,27 +115,25 @@ def infer_kind(path: Path, text: str, body: str, current: str) -> tuple[str, lis
         return "multiple", options or list("ABCDE")
     if "單選" in label or "單一選擇" in label:
         return "single", options or list("ABCDE")
-    # A body with a complete list of choices is structurally a choice question even
-    # when the source omitted its answer key.
     if len(options) >= 3:
         return ("multiple" if current == "multiple" else "single"), options
     return current, options
 
 
-def collect_source_records(source_root: Path) -> tuple[dict[str, dict], dict[str, str]]:
+def collect_source_records(source_root: Path) -> dict[str, dict]:
     records: dict[str, dict] = {}
-    shared_for: dict[str, str] = {}
     for subject, slug in MD_SUBJECTS.items():
         base = source_root / "高二歷屆md版" / subject / "1-高二上_第1次段考"
         for year_dir in sorted(base.glob("*學年度")):
-            year = int(year_dir.name[:3])
             pending_shared: dict[int, str] = {}
             year_records = []
             for path in sorted(year_dir.glob("*.md")):
                 text = path.read_text(errors="replace")
                 number = question_number(path, text)
                 sid = source_id(slug, path, text)
-                body = section(text, "題目內容")
+                question = section(text, "題目內容")
+                stem = context(text)
+                body = normalize_body((stem + "\n\n" + question).strip() if stem else question)
                 body, discovered = split_trailing_shared_context(body)
                 pending_shared.update(discovered)
                 year_records.append((path, text, number, sid, body))
@@ -138,16 +142,18 @@ def collect_source_records(source_root: Path) -> tuple[dict[str, dict], dict[str
                     numeric = int(number)
                 except ValueError:
                     numeric = -1
-                shared = pending_shared.get(numeric, "")
-                records[sid] = {"path": path, "text": text, "body": body, "shared": shared}
-                if shared:
-                    shared_for[sid] = shared
-    return records, shared_for
+                records[sid] = {
+                    "path": path,
+                    "text": text,
+                    "body": body,
+                    "shared": pending_shared.get(numeric, ""),
+                }
+    return records
 
 
 def normalize_catalog(source_root: Path, catalog_path: Path = CATALOG) -> dict:
     catalog = json.loads(catalog_path.read_text())
-    records, shared_for = collect_source_records(source_root)
+    records = collect_source_records(source_root)
     repaired_context = 0
     repaired_kind = 0
     ungraded_choices = 0
@@ -157,12 +163,9 @@ def normalize_catalog(source_root: Path, catalog_path: Path = CATALOG) -> dict:
         record = records.get(question.get("source_id", ""))
         if record:
             body = record["body"] or question.get("body", "")
-            if record["shared"]:
-                # Put the common passage before the dependent question so the prompt
-                # is independently answerable when fetched from the database.
-                if record["shared"] not in body:
-                    body = normalize_body(record["shared"] + "\n\n" + body)
-                    repaired_context += 1
+            if record["shared"] and record["shared"] not in body:
+                body = normalize_body(record["shared"] + "\n\n" + body)
+                repaired_context += 1
             if body and body != question.get("body"):
                 question["body"] = body
                 touched += 1
