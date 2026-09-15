@@ -1,10 +1,14 @@
 """Add every 高二上第一次段考 subject represented by the source repository.
 
-The source's per-question Markdown is used as the canonical segmentation.  When a
-Markdown answer is absent, the item becomes a written/self-assessed question and
-the original answer/detail page is revealed only after submission.  No answer is
-invented.  Math B, which is absent from the Markdown tree, is represented by each
-numbered answer slot from its PDFs with original-page images.
+The source's per-question Markdown is used when it is complete enough to be trusted.
+If a Markdown question is empty, only contains numbering, or contains answer-key
+material, the original PDF question page becomes the canonical prompt instead.
+Answer/detail pages are never eligible as question images.
+
+When an answer is absent, the item becomes a written/self-assessed question and the
+original answer/detail page is revealed only after submission. No answer is invented.
+Math B, which is absent from the Markdown tree, is represented by each numbered
+answer slot from its PDFs with original-page images.
 """
 import argparse
 import hashlib
@@ -25,6 +29,8 @@ MD_SUBJECTS = {
     "歷史": "history",
     "公民": "civics",
 }
+ANSWER_PLACEHOLDERS = ("未附", "詳見", "待確認", "無簡答")
+ANSWER_MARKERS = ("參考答案", "試題答案", "試題詳解", "簡答對照表", "正確答案")
 
 
 def plain(value: str) -> str:
@@ -47,6 +53,35 @@ def metadata(text: str, name: str, fallback: str = "") -> str:
     return plain(match.group(1)) if match else fallback
 
 
+def answer_is_missing(raw: str) -> bool:
+    raw = plain(raw)
+    return not raw or any(word in raw for word in ANSWER_PLACEHOLDERS)
+
+
+def question_body_issue(body: str) -> str:
+    """Return a safety reason when Markdown is not trustworthy as a question prompt."""
+    body = body.strip()
+    if not body:
+        return "題目文字為空"
+    if re.fullmatch(r"[\s\d０-９.．、,，:：;；()（）\[\]\-–—/]+", body):
+        return "題目內容只有題號或標點"
+    if any(marker in body for marker in ANSWER_MARKERS):
+        return "題目區混入答案或詳解標記"
+    if "<details" in body.lower() or "</details>" in body.lower():
+        return "題目區混入答案展開區塊"
+    return ""
+
+
+def strip_trailing_leaked_choice(body: str) -> str:
+    """Remove the common source defect where a choice key is appended after the prompt."""
+    return re.sub(
+        r"([。．!?！？])\s*(?:答案\s*[:：]?\s*)?[A-E]{1,5}\s*$",
+        r"\1",
+        body,
+        flags=re.I,
+    ).rstrip()
+
+
 def render_page(doc, page_index: int, prefix: str, commit: str) -> str:
     digest = hashlib.sha256(f"{commit}:{prefix}:{page_index}".encode()).hexdigest()[:16]
     name = f"{prefix}-p{page_index + 1}-{digest}.png"
@@ -56,20 +91,26 @@ def render_page(doc, page_index: int, prefix: str, commit: str) -> str:
     return name
 
 
-def likely_page(doc, pages: list[str], body: str, number: str) -> int:
+def likely_page(doc, pages: list[str], body: str, number: str, forbidden_pages=None) -> int:
+    """Locate a question only on pages that are not answer/detail pages."""
+    forbidden = set(forbidden_pages or [])
+    safe_pages = [index for index in range(len(doc)) if index not in forbidden]
+    if not safe_pages:
+        raise RuntimeError("PDF contains no safe question pages after excluding answer pages")
+
     normalized = lambda s: re.sub(r"\s+", "", s).replace("　", "")
     body_lines = [normalized(line) for line in body.splitlines() if len(normalized(line)) >= 12]
     for needle in body_lines[:8]:
         probe = needle[:28]
-        for index, page in enumerate(pages):
-            if probe and probe in page:
+        for index in safe_pages:
+            if probe and probe in pages[index]:
                 return index
-    # Prefer a numbered anchor and never default to the final answer page.
+
     anchor = re.compile(rf"(?:^|\n)\s*[（(]?{re.escape(number)}[.、）)]")
-    for index, page in enumerate(doc[:-1] or doc):
-        if anchor.search(page.get_text()):
+    for index in safe_pages:
+        if anchor.search(doc[index].get_text()):
             return index
-    return 0
+    return safe_pages[0]
 
 
 def answer_pages(doc) -> list[int]:
@@ -78,11 +119,11 @@ def answer_pages(doc) -> list[int]:
 
 
 def normalized_answer(raw: str, body: str, filename: str):
+    """Normalize only explicit answer metadata; never infer an answer from question text."""
     raw = plain(raw)
-    missing = any(word in raw for word in ("未附", "詳見", "待確認", "無簡答")) or not raw
+    missing = answer_is_missing(raw)
     if missing:
-        tail = re.search(r"(?:。|\s)([A-E]{1,5})\s*$", body)
-        raw = tail.group(1) if tail else ""
+        raw = ""
     compact = re.sub(r"[()（）\s、,，]", "", raw.upper())
     if re.fullmatch(r"[A-E]", compact):
         return "single", [compact], f"正確選項：{compact}"
@@ -126,17 +167,35 @@ def add_markdown_questions(source: Path, catalog: dict, commit: str):
                 body = (stem + "\n\n" + question).strip() if stem else question
                 body = re.sub(r"\n{3,}", "\n\n", body)
                 raw_answer = metadata(text, "正確答案")
+                missing_answer = answer_is_missing(raw_answer)
+                if missing_answer:
+                    body = strip_trailing_leaked_choice(body)
                 kind, correct, answer = normalized_answer(raw_answer, body, path.name)
-                if any(word in raw_answer for word in ("未附", "詳見", "待確認", "無簡答")) or not raw_answer:
-                    leaked_key = re.search(r"([。．])([A-E]{1,5})\s*$", body)
-                    if leaked_key and correct:
-                        body = body[: leaked_key.start(2)].rstrip()
                 options = list("ABCDE" if correct and correct[0].isalpha() else "12345") if kind in ("single", "multiple") else []
-                page = likely_page(doc, page_texts, body, number) if doc else 0
+
+                body_issue = question_body_issue(body)
+                page = likely_page(doc, page_texts, body, number, apages) if doc else 0
                 needs_original = bool(re.search(r"右[圖表]|下[圖表]|如圖|附圖|圖片|picture|figure|chart|table", body, re.I))
+                status = "ready"
+                issue = ""
+                if body_issue:
+                    if doc:
+                        body = f"來源逐題文字不完整，請依下方原卷作答第 {number} 題。"
+                        needs_original = True
+                        issue = f"{body_issue}；已改用原卷第 {page + 1} 頁作為題目。"
+                    else:
+                        body = f"第 {number} 題來源文字不完整，且目前缺少可核對的原卷頁面。"
+                        status = "disputed"
+                        issue = body_issue
+
+                if doc and page in apages:
+                    raise RuntimeError(f"{source_id}: answer page {page + 1} selected as a question page")
                 images = [render_page(doc, page, f"{slug}-{year}-question", commit)] if doc and needs_original else []
                 secure_answers = answer_images if kind == "written" and answer.startswith("請依原卷") else []
                 source_name = metadata(text, "來源檔案", pdf.name if pdf else path.name)
+                review_content = "來源逐題 Markdown；圖表題附原卷頁"
+                if body_issue and doc:
+                    review_content = "來源逐題文字不完整；已回退到原卷題目頁，答案頁已排除"
                 additions.append({
                     "source_id": source_id,
                     "subject": subject,
@@ -155,9 +214,9 @@ def add_markdown_questions(source: Path, catalog: dict, commit: str):
                     "source_commit": commit,
                     "source_sha256": source_hash or hashlib.sha256(path.read_bytes()).hexdigest(),
                     "answer_page": [p + 1 for p in apages],
-                    "status": "ready",
-                    "issue": "",
-                    "review": {"content": "來源逐題 Markdown；圖表題附原卷頁", "answer": "明列答案採規則判分；其餘提交後看原卷詳解自評", "concept": "沿用來源 108 課綱標註"},
+                    "status": status,
+                    "issue": issue,
+                    "review": {"content": review_content, "answer": "明列答案採規則判分；其餘提交後看原卷詳解自評", "concept": "沿用來源 108 課綱標註"},
                 })
             inventories.append({"paper": f"{slug}-{year}", "source": pdf.name if pdf else "Markdown", "pdf_pages": len(doc) if doc else 0,
                                 "answer_page": [p + 1 for p in apages], "questions": len(files)})
@@ -188,19 +247,23 @@ def add_math_b(source: Path, catalog: dict, commit: str):
         pdf = source / PDF_DIR / f"「{year}11數學高二數B.pdf」的副本.pdf"
         doc = fitz.open(pdf)
         answer_indexes = answer_pages(doc)
+        question_pages = [i for i in range(len(doc)) if i not in set(answer_indexes)]
+        if not question_pages:
+            raise RuntimeError(f"math-b-{year}: no question pages after excluding answer pages")
         answer_images = [render_page(doc, p, f"math-b-{year}-answer", commit) for p in answer_indexes]
-        for index, (number, kind, key, page) in enumerate(items, 1):
+        for index, (number, kind, key, page_slot) in enumerate(items, 1):
             correct = list(key)
+            page_index = question_pages[min(page_slot, len(question_pages) - 1)]
             catalog["questions"].append({
                 "source_id": f"math-b-{year}-{index:02d}-{number}", "subject": "數學 B", "year": year, "number": number,
                 "kind": kind, "concept": "三角函數", "answer": ("正確選項：" + "、".join(correct)) if correct else "請依原卷簡答／詳解圖片核對。",
                 "correct": correct, "options": list("12345") if kind in ("single", "multiple") else [],
                 "body": f"請依下方原卷作答「{number}」題；頁面中其他題目僅供定位。",
-                "images": [render_page(doc, min(page, len(doc) - 1), f"math-b-{year}-question", commit)],
-                "answer_images": answer_images if kind == "written" else [], "page": page + 1, "source": pdf.name,
+                "images": [render_page(doc, page_index, f"math-b-{year}-question", commit)],
+                "answer_images": answer_images if kind == "written" else [], "page": page_index + 1, "source": pdf.name,
                 "source_commit": commit, "source_sha256": hashlib.sha256(pdf.read_bytes()).hexdigest(),
                 "answer_page": [p + 1 for p in answer_indexes], "status": "ready", "issue": "",
-                "review": {"content": "原卷頁面", "answer": "選擇題依簡答規則判分；填充與作圖提交後看原卷自評", "concept": "三角函數"},
+                "review": {"content": "原卷頁面（已排除答案／詳解頁）", "answer": "選擇題依簡答規則判分；填充與作圖提交後看原卷自評", "concept": "三角函數"},
             })
         catalog["papers"].append({"paper": f"math-b-{year}", "source": pdf.name, "pdf_pages": len(doc),
                                   "answer_page": [p + 1 for p in answer_indexes], "questions": len(items)})
@@ -230,7 +293,7 @@ def main(source: Path):
     report = ["# Study 全科題庫核對報告", "", f"來源 commit：`{commit}`", "", "## 科目清冊", "",
               "| 科目 | 可練習 | 規則判分 | 提交後自評 |", "|---|---:|---:|---:|"]
     report += [f"| {s} | {v['ready']} | {v['auto']} | {v['self']} |" for s, v in counts.items()]
-    report += ["", "## 判分原則", "", "原卷或逐題檔明列且能無歧義正規化的選擇題採規則判分；其餘題目不猜答案，提交後顯示原卷參考答案或詳解頁，由學生自評。圖表題同時附上原卷頁面。", "",
+    report += ["", "## 判分原則", "", "原卷或逐題檔明列且能無歧義正規化的選擇題採規則判分；其餘題目不猜答案，提交後顯示原卷參考答案或詳解頁，由學生自評。逐題 Markdown 若只有題號、混入答案標記或內容不完整，會自動改用原卷題目頁；答案／詳解頁永遠不會作為作答題面。", "",
                "原始 PDF 與 Markdown 均未修改。原先兩題原卷疑義仍維持停用。", ""]
     (OUT / "ALL_SUBJECTS_REPORT.md").write_text("\n".join(report))
     print(json.dumps({"questions": len(catalog["questions"]), "subjects": counts}, ensure_ascii=False, indent=2))
