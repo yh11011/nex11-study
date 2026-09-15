@@ -112,7 +112,6 @@ def unpack(row):
 def exam_number(q):
     if q['subject'] == 'APCS':
         return 0
-    # School file names encode year, semester and exam as 11411, 11311, etc.
     match = re.search(r'(?<!\d)(?:11\d|12\d)([12])([123])(?=\D)', q.get('source', ''))
     return int(match.group(2)) if match else 0
 
@@ -378,6 +377,7 @@ def history(uid=Depends(user)):
         return [attempt_output(c,r) for r in c.execute('SELECT * FROM attempts WHERE user_id=? ORDER BY created DESC LIMIT 300',(uid,))]
 
 
+@app.get('/study/api/analytics')
 def analytics(uid=Depends(user)):
     with db() as c:
         rows=records(c,uid); first,latest,groups=metrics(rows)
@@ -403,7 +403,6 @@ def media(qid:str,category:Literal['question','answer'],index:int,uid=Depends(us
         return FileResponse(target)
 
 
-# Register specific library routes before the SPA catch-all.
 init_db()
 from library import install as install_library
 install_library(app, db, user, ROOT)
