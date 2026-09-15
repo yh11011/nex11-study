@@ -54,6 +54,22 @@ test("desktop: login, drafts, automatic grading, history and concept navigation"
   await expect(page.locator(".result-banner")).toContainText("答對");
   expect(errors).toEqual([]);
 });
+test("school exam uses subject dropdown and exam-or-concept selection", async ({page}) => {
+  await login(page,"exam-filter-student");
+  await page.goto("/study/#practice");
+  await expect(page.getByLabel("選擇科目")).toHaveValue("數學 A");
+  await expect(page.getByLabel("選題方式")).toHaveValue("exam");
+  await expect(page.getByLabel("段考次別").locator("option")).toHaveCount(2);
+  await page.getByLabel("選擇科目").selectOption("物理");
+  await page.getByLabel("段考次別").selectOption("1");
+  await page.getByRole("button",{name:"開始練習",exact:true}).click();
+  await expect(page.locator(".question-panel")).toBeVisible();
+  await expect(page.getByRole("heading",{name:"物理練習"})).toBeVisible();
+  await page.goto("/study/#practice");
+  await page.getByLabel("選題方式").selectOption("concept");
+  await expect(page.getByLabel("知識點")).toBeVisible();
+  await expect(page.getByLabel("段考次別")).toHaveCount(0);
+});
 test("mobile: written self-assessment, photo zoom, no horizontal overflow", async ({
   page,
 }) => {
@@ -121,7 +137,7 @@ test("APCS exercises are answered and graded entirely inside Study", async ({ pa
   await login(page, "apcs-student");
   await page.getByRole("link", {name:"資訊類",exact:true}).click();
   await page.getByRole("button", {name:"APCS 程式識讀、演算法與資料結構"}).click();
-  await expect(page.locator(".subject-tabs .selected")).toContainText("APCS");
+  await expect(page.getByLabel("選擇科目")).toHaveValue("APCS");
   await page.getByRole("button", { name: "開始練習", exact: true }).click();
   await expect(page.locator(".question-panel")).toContainText("APCS 類型練習");
   await expect(page.locator(".question-panel a[target='_blank']")).toHaveCount(0);
@@ -225,6 +241,11 @@ test('series are ordered by difficulty and preserve completed progress',async({p
  expect(ranks.length).toBeGreaterThan(1);expect(ranks).toEqual([...ranks].sort((a,b)=>a-b));
  await page.getByLabel('搜尋題目或年度').fill('obligatory-rsa');
  await page.getByRole('button',{name:'obligatory-rsa',exact:true}).click();
+ const position=await page.locator('.series-position').textContent();
+ await page.getByRole('button',{name:/下一題 →/}).click();
+ await expect(page.locator('.series-position')).not.toHaveText(position||'');
+ await page.getByRole('button',{name:/← 上一題/}).click();
+ await expect(page.getByRole('heading',{name:'obligatory-rsa',exact:true})).toBeVisible();
  await page.getByLabel('練習狀態').selectOption('done');
  await page.getByRole('button',{name:'保存進度',exact:true}).click();
  await expect(page.getByRole('status')).toContainText('筆記已儲存');

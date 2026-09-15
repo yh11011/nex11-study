@@ -110,6 +110,19 @@ def test_single_multiple_validation_and_small_pool(client):
     assert client.post('/study/api/sessions',headers=auth(),json={'subject':'化學','concept':'不存在','count':5}).status_code==422
 
 
+def test_exam_number_catalog_and_session_filter(client):
+    catalog=client.get('/study/api/catalog',headers=auth()).json()
+    school=[s for s in catalog['subjects'] if s['name']!='APCS']
+    assert all(s['exams']==[1] for s in school)
+    assert next(s for s in catalog['subjects'] if s['name']=='APCS')['exams']==[]
+    questions=client.get('/study/api/questions?subject=數學%20A&exam=1',headers=auth()).json()
+    assert questions and all(q['exam']==1 for q in questions)
+    assert client.get('/study/api/questions?subject=數學%20A&exam=2',headers=auth()).json()==[]
+    session=start(client,exam=1)
+    assert session['filters']['exam']==1 and all(q['exam']==1 for q in session['questions'])
+    assert client.post('/study/api/sessions',headers=auth(),json={'subject':'數學 A','exam':2,'count':5}).status_code==422
+
+
 def test_weak_threshold_review_and_recommendation(client):
     s=start(client,subject='化學',concept='氧化還原與反應式平衡')
     qs=[q for q in s['questions'] if q['kind']!='written'][:5]

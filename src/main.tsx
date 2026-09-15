@@ -39,6 +39,7 @@ type Question = {
   source_id: string;
   subject: string;
   year: number;
+  exam?: number;
   number: string;
   kind: string;
   concept: string;
@@ -113,6 +114,7 @@ type Catalog = {
     ready: number;
     pending: number;
     concepts: string[];
+    exams: number[];
     years: number[];
   }[];
   years: number[];
@@ -650,14 +652,21 @@ function Practice({
       decodeURIComponent(route.split("/")[1] || "數學 A"),
     ),
     [concept, setConcept] = useState(""),
+    [selection, setSelection] = useState<"exam" | "concept">("exam"),
+    [exam, setExam] = useState(""),
     [year, setYear] = useState(""),
     [count, setCount] = useState(10),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   useEffect(() => {
     setSubject(decodeURIComponent(route.split("/")[1] || "數學 A"));
-    setConcept(decodeURIComponent(route.split("/")[2] || ""));
+    const routeConcept = decodeURIComponent(route.split("/")[2] || "");
+    setConcept(routeConcept);
+    setSelection(routeConcept || route.split("/")[1] === "APCS" ? "concept" : "exam");
   }, [route]);
+  const subjectInfo = catalog?.subjects.find((s) => s.name === subject);
+  const isApcs = subject === "APCS";
+  const selectedExam = exam && subjectInfo?.exams.includes(Number(exam)) ? exam : "";
   async function start(recommended = false) {
     setBusy(true);
     setError("");
@@ -666,7 +675,8 @@ function Practice({
         method: "POST",
         body: JSON.stringify({
           subject,
-          concept,
+          concept: selection === "concept" ? concept : "",
+          exam: !isApcs && selection === "exam" ? Number(selectedExam) : 0,
           year: Number(year),
           count,
           mode: recommended ? "recommended" : mode,
@@ -694,23 +704,32 @@ function Practice({
       </p>
       <section className="panel practice-panel">
         <h2>安排一組練習</h2>
-        <div className="subject-tabs">
-          {catalog?.subjects.map((s) => (
-            <button
-              key={s.name}
-              className={subject === s.name ? "selected" : ""}
-              onClick={() => {
-                setSubject(s.name);
-                setConcept("");
-              }}
-            >
-              {s.name}
-              <small>{s.ready} 題</small>
-            </button>
-          ))}
-        </div>
+        <label className="practice-subject-select">選擇科目
+          <select aria-label="選擇科目" value={subject} onChange={(e) => {
+            setSubject(e.target.value); setConcept(""); setExam(""); setYear("");
+            setSelection(e.target.value === "APCS" ? "concept" : "exam");
+          }}>
+            {catalog?.subjects.filter(s => decodeURIComponent(route.split("/")[1] || "") === "APCS" ? s.name === "APCS" : s.name !== "APCS").map(s =>
+              <option key={s.name} value={s.name}>{s.name} · {s.ready} 題可練習</option>
+            )}
+          </select>
+        </label>
+        {!isApcs && <label className="practice-method-select">選題方式
+          <select aria-label="選題方式" value={selection} onChange={e => {
+            const next = e.target.value as "exam" | "concept";
+            setSelection(next); setConcept(""); setExam("");
+          }}>
+            <option value="exam">依第幾次段考</option>
+            <option value="concept">依知識點</option>
+          </select>
+        </label>}
         <div className="form-grid">
-          <label>
+          {!isApcs && selection === "exam" ? <label>段考次別
+            <select aria-label="段考次別" value={selectedExam} onChange={e => setExam(e.target.value)}>
+              <option value="">所有已收錄段考</option>
+              {(subjectInfo?.exams || []).map(n => <option key={n} value={n}>第 {n} 次段考</option>)}
+            </select>
+          </label> : <label>
             知識點
             <select
               aria-label="知識點"
@@ -718,13 +737,11 @@ function Practice({
               onChange={(e) => setConcept(e.target.value)}
             >
               <option value="">全部知識點</option>
-              {catalog?.subjects
-                .find((s) => s.name === subject)
-                ?.concepts.map((c) => (
+              {subjectInfo?.concepts.map((c) => (
                   <option key={c}>{c}</option>
                 ))}
             </select>
-          </label>
+          </label>}
           <label>
             試卷年度
             <select
@@ -733,7 +750,7 @@ function Practice({
               onChange={(e) => setYear(e.target.value)}
             >
               <option value="">全部年度</option>
-              {(catalog?.subjects.find((s) => s.name === subject)?.years || []).map((y) => (
+              {(subjectInfo?.years || []).map((y) => (
                 <option key={y} value={y}>
                   {yearLabel(y, subject)}
                 </option>

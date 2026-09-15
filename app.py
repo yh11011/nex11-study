@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import time
 import uuid
@@ -95,11 +96,20 @@ def user(authorization: str = Header(default='')):
 def unpack(row):
     q = json.loads(row['content'])
     q.update(id=row['id'], version=row['version'])
+    q['exam'] = exam_number(q)
     return q
 
 
+def exam_number(q):
+    if q['subject'] == 'APCS':
+        return 0
+    # School file names encode year, semester and exam as 11411, 11311, etc.
+    match = re.search(r'(?<!\d)(?:11\d|12\d)([12])([123])(?=\D)', q.get('source', ''))
+    return int(match.group(2)) if match else 0
+
+
 def public(q):
-    return {k: q[k] for k in ('id','source_id','version','subject','year','number','kind','concept','body','options','images','page','source','status')}
+    return {k: q[k] for k in ('id','source_id','version','subject','year','exam','number','kind','concept','body','options','images','page','source','status')}
 
 
 def question(c, qid):
@@ -166,21 +176,23 @@ def catalog(uid=Depends(user)):
         group = [q for q in qs if q['subject']==name]
         subjects.append({'name':name,'ready':sum(q['status']=='ready' for q in group),'pending':sum(q['status']!='ready' for q in group),
                          'concepts':sorted(set(q['concept'] for q in group if q['status']=='ready')),
+                         'exams':sorted(set(q['exam'] for q in group if q['status']=='ready' and q['exam'])),
                          'years':sorted(set(q['year'] for q in group if q['status']=='ready' and q['year']))})
     return {'subjects':subjects,'years':[112,113,114]}
 
 
 @app.get('/study/api/questions')
-def questions(subject: str = '', concept: str = '', year: int = 0, uid=Depends(user)):
+def questions(subject: str = '', concept: str = '', year: int = 0, exam: int = 0, uid=Depends(user)):
     with db() as c:
         qs = [unpack(r) for r in c.execute("SELECT * FROM question_versions WHERE active=1 AND status='ready'")]
-    return [public(q) for q in qs if (not subject or q['subject']==subject) and (not concept or q['concept']==concept) and (not year or q['year']==year)]
+    return [public(q) for q in qs if (not subject or q['subject']==subject) and (not concept or q['concept']==concept) and (not year or q['year']==year) and (not exam or q['exam']==exam)]
 
 
 class NewSession(BaseModel):
     subject: Literal['國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','公民','APCS'] = '數學 A'
     concept: str = Field(default='', max_length=200)
     year: int = 0
+    exam: Literal[0,1,2,3] = 0
     count: Literal[5,10,20] = 10
     mode: Literal['practice','review','recommended'] = 'practice'
 
@@ -215,7 +227,7 @@ def new_session(body: NewSession, uid=Depends(user)):
         first,latest,groups=metrics(records(c,uid))
         weak={(g['subject'],g['concept']) for g in groups if g['state']=='weak'}
         qs=[unpack(r) for r in c.execute("SELECT * FROM question_versions WHERE active=1 AND status='ready'")]
-        qs=[q for q in qs if q['subject']==body.subject and (not body.concept or q['concept']==body.concept) and (not body.year or q['year']==body.year)]
+        qs=[q for q in qs if q['subject']==body.subject and (not body.concept or q['concept']==body.concept) and (not body.year or q['year']==body.year) and (not body.exam or q['exam']==body.exam)]
         def rank(q):
             r=latest.get(q['source_id'])
             if not r: return (0,0,q['source_id'])
