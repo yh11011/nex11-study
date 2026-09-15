@@ -22,14 +22,15 @@ gh repo clone yh11011/obsidian-vault /path/to/source -- --depth=1
 .venv/bin/python scripts/build_bank.py --source /path/to/source
 .venv/bin/python scripts/extend_all_subjects.py --source /path/to/source
 .venv/bin/python scripts/add_apcs.py
+.venv/bin/python scripts/extract_question_text.py --source /path/to/source
 .venv/bin/python scripts/review_crops.py
 ```
 
 題目及小題來源 ID 穩定，版本由內容雜湊生成；素材檔名亦包含來源與裁切雜湊。`data/catalog.json` 和 `data/import-report.json` 為可重建的題庫資料；`data/rendered/` 是必要的生成素材，部署時須保留。原始 PDF 不公開。`data/review/` 僅供本機核對，不由網站提供。
 
-`scripts/build_bank.py` 定義經檢查的答案、知識點、裁切座標與疑義。來源版本若變更，先重新檢視全部裁切與答案，再發布。`data/IMPORT_REPORT.md` 列出原卷清冊及待確認項目。正式題幹使用清晰 PDF 裁切；答案公式使用 KaTeX。來源文字抽取可能破壞公式，不能直接當正式內容。
+`scripts/build_bank.py` 定義經檢查的答案、知識點、裁切座標與疑義。`scripts/extract_question_text.py` 會在題庫匯入 SQLite 前，把可可靠提取的題目文字寫入每題 `body`：優先使用已審核 PDF 裁切範圍，其次沿用可信的逐題 Markdown，再嘗試從原卷定位單題文字；答案／詳解頁永遠不會作為題目文字來源。圖片仍保留給圖表、公式或文字提取失敗時作視覺備援。每題另記錄 `text_origin` 與 `text_status`，方便找出仍依賴圖片的項目。
 
-啟動時在交易內匯入題庫。舊版本及素材不可刪除，因歷史作答會使用；不更新既有作答的題目版本。停用題目不再新出題，歷史紀錄仍可查看。
+來源版本若變更，先重新檢視全部裁切與答案，再發布。`data/IMPORT_REPORT.md` 列出原卷清冊及待確認項目。啟動時 `import_catalog()` 會將包含 `body` 的完整題目 JSON 版本化寫入 SQLite `question_versions.content`，所以正式作答讀取的是資料庫中的題目文字，不需要在請求時重新解析 PDF。舊版本及素材不可刪除，因歷史作答會使用；不更新既有作答的題目版本。停用題目不再新出題，歷史紀錄仍可查看。
 
 ## 規則與 API
 
