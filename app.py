@@ -334,7 +334,10 @@ def submit(sid:str,qid:str,body:Submission,uid=Depends(user)):
             if not isinstance(body.answer,list) or not body.answer or len(set(body.answer))!=len(body.answer) or not set(body.answer)<=set(q['options']):
                 raise HTTPException(422,'請選擇有效選項')
             if q['kind']=='single' and len(body.answer)!=1: raise HTTPException(422,'單選題只能選一個答案')
-            result='correct' if set(body.answer)==set(q['correct']) else 'wrong'; method='auto'
+            if q.get('grading') == 'record' or not q.get('correct'):
+                result='pending'; method='self'
+            else:
+                result='correct' if set(body.answer)==set(q['correct']) else 'wrong'; method='auto'
         else:
             if not isinstance(body.answer,str) or not body.answer.strip(): raise HTTPException(422,'請先輸入答案')
             result='pending'; method='self'
