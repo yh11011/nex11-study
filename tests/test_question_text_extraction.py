@@ -21,6 +21,11 @@ def test_answer_page_text_is_not_usable_question_text():
     assert not usable_question_text("參考答案\n66. victim\n67. route")
 
 
+def test_answer_explanation_masquerading_as_question_is_rejected():
+    assert not usable_question_text("16. (D)。此為妻子嘲笑王生失敗的窘態。")
+    assert body_is_generic("16. (D)。此為妻子嘲笑王生失敗的窘態。")
+
+
 def test_extract_one_question_from_pdf_page_text():
     page = """
 八、文意字彙
