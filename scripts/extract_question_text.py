@@ -38,6 +38,10 @@ GENERIC_PROMPTS = (
     "共用題幹如下",
     "本次只回答",
 )
+ANSWER_SNIPPET = re.compile(
+    r"^\s*(?:第\s*)?\d{1,3}\s*[.．、]\s*(?:答案\s*[:：]?\s*)?[（(]?[A-E1-5][）)]?\s*[。．，,；;：:]",
+    re.I,
+)
 
 
 def clean_text(value: str) -> str:
@@ -57,7 +61,11 @@ def contains_answer_material(text: str) -> bool:
     """Detect answer/detail blocks without rejecting normal uses of the word 答案."""
     if any(marker in text for marker in ANSWER_MARKERS):
         return True
-    return bool(re.search(r"(?m)^\s*正確答案\s*[:：]", text))
+    if re.search(r"(?m)^\s*正確答案\s*[:：]", text):
+        return True
+    # Some source Markdown accidentally stores an answer/explanation as the question,
+    # e.g. "16. (D)。此為……".  Treat that as unusable so the original PDF is used.
+    return bool(ANSWER_SNIPPET.search(text))
 
 
 def usable_question_text(value: str) -> bool:
@@ -174,8 +182,6 @@ def enrich_question(source_root: Path, question: dict, opened: dict[Path, fitz.D
     question["body"] = body
     pdf = locate_pdf(source_root, question)
 
-    # Reviewed crop coordinates are the most precise segmentation available and
-    # should produce the stored text for math/science whenever PDF text is usable.
     if pdf and question.get("crop_rects"):
         doc = open_pdf(pdf, opened)
         extracted = extract_from_reviewed_crops(doc, question)
@@ -185,14 +191,11 @@ def enrich_question(source_root: Path, question: dict, opened: dict[Path, fitz.D
             question["text_status"] = "usable"
             return extracted != body
 
-    # Good per-question Markdown is already structured more cleanly than page text.
     if not body_is_generic(body):
         question["text_origin"] = question.get("text_origin") or "structured_source"
         question["text_status"] = "usable"
         return False
 
-    # Incomplete Markdown (for example "66. 67. 68. 69.") is recovered from the
-    # located question page, while answer/detail pages remain forbidden.
     if pdf:
         doc = open_pdf(pdf, opened)
         extracted = extract_from_question_page(doc, question)
