@@ -1,0 +1,223 @@
+"""Extract canonical question text before the catalog is imported into SQLite.
+
+The Study API stores every catalog question as a versioned JSON document in
+question_versions.content.  This post-processing step makes `body` the canonical
+question text instead of a generic "see the image" instruction whenever the source
+PDF contains usable text.
+
+Priority:
+1. reviewed PDF crop rectangles (`crop_rects`) for Mathematics A / Physics / Chemistry;
+2. trustworthy Markdown text already present in `body`;
+3. a question-sized text segment from the located source PDF page;
+4. existing body + image fallback when the PDF text is unusable (figures/equations).
+
+Images are deliberately retained as a visual fallback.  Answer/detail pages are
+never used as a source of question text.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from pathlib import Path
+
+import fitz
+
+ROOT = Path(__file__).resolve().parents[1]
+CATALOG = ROOT / "data" / "catalog.json"
+PDF_DIR = Path("高二歷屆md版/原始PDF")
+
+ANSWER_MARKERS = ("參考答案", "試題答案", "試題詳解", "簡答對照表", "正確答案")
+GENERIC_PROMPTS = (
+    "請依原題作答",
+    "請依下方原卷作答",
+    "來源逐題文字不完整",
+    "來源文字不完整",
+)
+
+
+def clean_text(value: str) -> str:
+    """Normalize PDF text without trying to rewrite mathematical content."""
+    value = value.replace("\x00", "").replace("\u00ad", "")
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    lines = []
+    for raw in value.splitlines():
+        line = raw.replace("\u3000", " ").strip()
+        line = re.sub(r"[ \t]+", " ", line)
+        if line:
+            lines.append(line)
+    return "\n".join(lines).strip()
+
+
+def usable_question_text(value: str) -> bool:
+    text = clean_text(value)
+    if len(re.sub(r"\s+", "", text)) < 12:
+        return False
+    if re.fullmatch(r"[\s\d０-９A-Ja-j.．、,，:：;；()（）\[\]\-–—/]+", text):
+        return False
+    if any(marker in text for marker in ANSWER_MARKERS):
+        return False
+    return True
+
+
+def body_is_generic(body: str) -> bool:
+    text = clean_text(body)
+    return not usable_question_text(text) or any(marker in text for marker in GENERIC_PROMPTS)
+
+
+def answer_pages(doc) -> set[int]:
+    pages = {
+        index
+        for index, page in enumerate(doc)
+        if re.search(r"參考答案|試題答案|試題詳解|\b簡答\b", page.get_text())
+    }
+    return pages or {len(doc) - 1}
+
+
+def rect_text(doc, rects: list[list[float]] | list[tuple]) -> str:
+    parts = []
+    for page_number, x0, y0, x1, y1 in rects:
+        page_index = int(page_number) - 1
+        if not 0 <= page_index < len(doc):
+            continue
+        page = doc[page_index]
+        rect = fitz.Rect(float(x0), float(y0), float(x1), float(y1)) & page.rect
+        if rect.is_empty:
+            continue
+        parts.append(page.get_text("text", clip=rect, sort=True))
+    return clean_text("\n".join(parts))
+
+
+def _anchor_pattern(number: str) -> re.Pattern | None:
+    token = number.strip()
+    if re.fullmatch(r"\d{1,3}", token):
+        return re.compile(rf"(?m)^\s*[（(]?{re.escape(token)}\s*[.．、）)]\s*")
+    if re.fullmatch(r"[A-J]", token, re.I):
+        return re.compile(rf"(?m)^\s*{re.escape(token)}\s*[.．、）)]\s*", re.I)
+    return None
+
+
+def page_question_text(page_text: str, number: str) -> str:
+    """Extract one numbered question from a page's sorted text."""
+    text = clean_text(page_text)
+    anchor = _anchor_pattern(number)
+    if not anchor:
+        return ""
+    start = anchor.search(text)
+    if not start:
+        return ""
+
+    tail = text[start.start():]
+    current = number.upper()
+    next_anchor = re.compile(r"(?m)^\s*[（(]?(\d{1,3}|[A-J])\s*[.．、）)]\s*", re.I)
+    for match in next_anchor.finditer(tail, max(1, start.end() - start.start())):
+        if match.group(1).upper() != current:
+            tail = tail[:match.start()]
+            break
+    return clean_text(tail)
+
+
+def locate_pdf(source_root: Path, question: dict) -> Path | None:
+    name = str(question.get("source", "")).strip().strip("`")
+    if not name.lower().endswith(".pdf"):
+        return None
+    candidate = source_root / PDF_DIR / Path(name).name
+    return candidate if candidate.exists() else None
+
+
+def extract_from_pdf(doc, question: dict) -> tuple[str, str]:
+    """Return (text, origin), excluding answer/detail pages."""
+    blocked = answer_pages(doc)
+    rects = question.get("crop_rects") or []
+    if rects:
+        if any(int(rect[0]) - 1 in blocked for rect in rects):
+            return "", ""
+        text = rect_text(doc, rects)
+        if usable_question_text(text):
+            return text, "pdf_crop"
+
+    page_number = int(question.get("page") or 0)
+    page_index = page_number - 1
+    if 0 <= page_index < len(doc) and page_index not in blocked:
+        text = page_question_text(doc[page_index].get_text("text", sort=True), str(question.get("number", "")))
+        if usable_question_text(text):
+            return text, "pdf_question_segment"
+    return "", ""
+
+
+def enrich_question(source_root: Path, question: dict, opened: dict[Path, fitz.Document]) -> bool:
+    """Mutate one catalog question; return True when canonical body changed."""
+    body = clean_text(str(question.get("body", "")))
+    question["body"] = body
+
+    # APCS/original authored questions and good per-question Markdown already have
+    # the best text representation.  Record provenance, but do not rewrite them.
+    if not body_is_generic(body):
+        question["text_origin"] = question.get("text_origin") or "structured_source"
+        question["text_status"] = "usable"
+        return False
+
+    pdf = locate_pdf(source_root, question)
+    if not pdf:
+        question["text_origin"] = question.get("text_origin") or "existing_body"
+        question["text_status"] = "image_fallback"
+        return False
+
+    doc = opened.get(pdf)
+    if doc is None:
+        doc = fitz.open(pdf)
+        opened[pdf] = doc
+
+    extracted, origin = extract_from_pdf(doc, question)
+    if extracted:
+        question["body"] = extracted
+        question["text_origin"] = origin
+        question["text_status"] = "usable"
+        return extracted != body
+
+    question["text_origin"] = "existing_body"
+    question["text_status"] = "image_fallback"
+    return False
+
+
+def enrich_catalog(source_root: Path, catalog_path: Path = CATALOG) -> dict:
+    catalog = json.loads(catalog_path.read_text())
+    opened: dict[Path, fitz.Document] = {}
+    changed = 0
+    usable = 0
+    fallback = 0
+    origins: dict[str, int] = {}
+    try:
+        for question in catalog.get("questions", []):
+            changed += int(enrich_question(source_root, question, opened))
+            status = question.get("text_status", "")
+            usable += int(status == "usable")
+            fallback += int(status != "usable")
+            origin = question.get("text_origin", "unknown")
+            origins[origin] = origins.get(origin, 0) + 1
+    finally:
+        for doc in opened.values():
+            doc.close()
+
+    catalog["question_text"] = {
+        "strategy": "structured source -> reviewed PDF crop -> PDF question segment -> image fallback",
+        "usable": usable,
+        "image_fallback": fallback,
+        "changed_bodies": changed,
+        "origins": origins,
+    }
+    catalog_path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2))
+    return catalog["question_text"]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source", type=Path, default=Path("/home/ubuntu/study-source"))
+    parser.add_argument("--catalog", type=Path, default=CATALOG)
+    args = parser.parse_args()
+    report = enrich_catalog(args.source, args.catalog)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
