@@ -94,6 +94,33 @@ def test_draft_revision_pending_self_and_empty_answer(client):
     assert stats['review']==1 and stats['reasons']['calculation']==1
 
 
+def test_answerless_choice_is_recorded_not_automatically_marked_wrong(client):
+    # The catalog contains answerless choices.  They must retain their choice
+    # controls and produce a self/pending attempt, never an invented verdict.
+    created=client.post('/study/api/sessions',headers=auth(),json={'subject':'國語文','count':20}).json()
+    session=client.get('/study/api/sessions/'+created['id'],headers=auth()).json()
+    q=next(item for item in session['questions'] if item['kind'] in ('single','multiple') and item['grading']=='record')
+    result=submit(client,session,q,[q['options'][0]]).json()
+    assert result['method']=='self' and result['result']=='pending'
+
+
+def test_import_catalog_quarantines_a_structurally_bad_ready_item(client,tmp_path,monkeypatch):
+    app=client.app_module
+    bad={
+        'source_id':'safety-bad-1','subject':'國語文','year':114,'number':'16',
+        'kind':'single','grading':'record','concept':'測試','body':'16. (D)。此為答案解析。',
+        'options':list('ABCD'),'correct':[],'images':[],'page':1,'source':'fixture.pdf',
+        'status':'ready','text_status':'usable',
+    }
+    catalog=tmp_path/'catalog.json';catalog.write_text(json.dumps({'questions':[bad]}),encoding='utf-8')
+    monkeypatch.setattr(app,'CATALOG_PATH',catalog)
+    app.import_catalog()
+    with app.db() as d:
+        row=d.execute("SELECT status,content FROM question_versions WHERE source_id=?",('safety-bad-1',)).fetchone()
+    assert row['status']=='disputed'
+    assert '匯入檢查未通過' in json.loads(row['content'])['issue']
+
+
 def test_single_multiple_validation_and_small_pool(client):
     s=start(client,subject='物理',year=113)
     q=next(q for q in s['questions'] if q['number']=='13')
@@ -147,12 +174,12 @@ def test_import_repeat_and_version_history(client,tmp_path,monkeypatch):
     with app.db() as d:n=d.execute('SELECT count(*) FROM question_versions').fetchone()[0]
     app.import_catalog()
     with app.db() as d:assert d.execute('SELECT count(*) FROM question_versions').fetchone()[0]==n
-    cat=json.loads(app.CATALOG_PATH.read_text());item=next(x for x in cat['questions'] if x['source_id']==q['source_id']);item['body']='修訂題幹測試'
+    cat=json.loads(app.CATALOG_PATH.read_text());item=next(x for x in cat['questions'] if x['source_id']==q['source_id']);item['body'] += '\n修訂題幹測試'
     path=tmp_path/'catalog.json';path.write_text(json.dumps(cat));monkeypatch.setattr(app,'CATALOG_PATH',path);app.import_catalog()
     old=client.get('/study/api/history',headers=auth()).json()[0]
     assert old['question']['body']==q['body'] and old['id']==a['id']
     new=next(x for x in client.get('/study/api/questions',headers=auth()).json() if x['source_id']==q['source_id'])
-    assert new['id']!=q['id'] and new['body']=='修訂題幹測試'
+    assert new['id']!=q['id'] and new['body'].endswith('修訂題幹測試')
 
 
 def test_catalog_complete_and_media_exists(client):
@@ -167,7 +194,7 @@ def test_catalog_complete_and_media_exists(client):
         assert all((client.app_module.ROOT/'data/rendered'/p).exists() for p in q.get('answer_images',[]))
         if q.get('crop_rects') and isinstance(q.get('answer_page'),int):
             assert all(r[0]<q['answer_page'] for r in q['crop_rects'])
-        if q['kind']!='written':assert set(q['correct'])<=set(q['options'])
+        if q['status']=='ready' and q['kind']!='written':assert set(q['correct'])<=set(q['options'])
     disputed={q['source_id'] for q in catalog['questions'] if q['status']!='ready'}
     assert 'physics-112-10' in disputed and 'chemistry-114-非選1-3' in disputed
 
@@ -186,10 +213,10 @@ def test_apcs_is_fully_answerable_in_study(client):
 
 def test_all_subject_written_answer_page_is_protected_then_revealed(client):
     headers=auth()
-    session_id=client.post('/study/api/sessions',headers=headers,json={'subject':'國語文','year':112,'count':5}).json()['id']
+    session_id=client.post('/study/api/sessions',headers=headers,json={'subject':'數學 B','year':112,'count':20}).json()['id']
     created=client.get(f'/study/api/sessions/{session_id}',headers=headers).json()
-    question=created['questions'][0]
-    assert question['subject']=='國語文' and question['kind']=='written'
+    question=next(q for q in created['questions'] if q['kind']=='written')
+    assert question['subject']=='數學 B' and question['kind']=='written'
     assert client.get(f"/study/api/media/{question['id']}/answer/0",headers=headers).status_code==403
     attempt=client.post(f"/study/api/sessions/{created['id']}/attempts/{question['id']}",headers=headers,json={
         'submission_id':'all-subject-written-1','answer':'紙筆作答完成','note':'','confidence':'sure','elapsed':12

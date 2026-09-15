@@ -32,10 +32,17 @@ def compact(text: str) -> str:
 
 
 def option_labels(body: str) -> set[str]:
-    labels = set(re.findall(r"(?m)^\s*[（(]?([A-E])[）).．、]\s*", body, re.I))
+    """Return labels actually printed in the prompt.
+
+    PDF extraction often puts all choices on one line, so line-anchored matching
+    silently accepted a body which contained no choices at all.  Parenthesised
+    choice labels are unambiguous in both the source Markdown and extracted PDF
+    text; accepting the inline form makes this check useful for both layouts.
+    """
+    labels = set(re.findall(r"[（(]\s*([A-E])\s*[）)]", body, re.I))
     if labels:
         return {value.upper() for value in labels}
-    return set(re.findall(r"(?m)^\s*[（(]?([1-5])[）).．、]\s*", body))
+    return set(re.findall(r"[（(]\s*([1-5])\s*[）)]", body))
 
 
 def audit_question(q: dict) -> list[str]:
@@ -64,8 +71,17 @@ def audit_question(q: dict) -> list[str]:
     if kind in ("single", "multiple"):
         if len(options) < 2:
             problems.append("選擇題沒有足夠選項")
-        if labels and not labels.issubset(set(options)):
-            problems.append("題幹選項與 options 欄位不一致")
+        # Most imported papers use A-E / 1-5 labels in the body.  Some
+        # native questions (notably APCS) instead store the complete option
+        # wording in `options`, which the API sends to the UI verbatim.  Do
+        # not force the latter into fake A-E labels, but do require labelled
+        # paper questions to agree exactly with their serialized options.
+        labelled_options = all(re.fullmatch(r"[A-E1-5]", value, re.I) for value in options)
+        if labelled_options:
+            if not labels:
+                problems.append("選擇題題幹缺少可讀取的選項標記")
+            elif labels != {value.upper() for value in options}:
+                problems.append("題幹選項與 options 欄位不一致")
         if grading == "auto":
             if not correct:
                 problems.append("自動判分選擇題缺少 correct")
@@ -81,8 +97,14 @@ def audit_question(q: dict) -> list[str]:
     else:
         problems.append(f"未知 kind={kind!r}")
 
-    if any(cue in body for cue in CONTEXT_CUES) and len(dense) < 250:
-        problems.append("題目引用前文但題幹過短，疑似缺少共用文章")
+    if any(cue in body for cue in CONTEXT_CUES):
+        # A reference to a passage needs substantial context *before* the
+        # numbered prompt.  Mere overall length is not enough: a long list of
+        # choices otherwise masks the missing article.
+        prompt = re.search(r"(?m)^\s*(?:第\s*)?\d{1,3}\s*[.．、]", body)
+        context = body[:prompt.start()] if prompt else ""
+        if len(compact(context)) < 80:
+            problems.append("題目引用前文但找不到足夠的共用文章")
 
     return problems
 
@@ -101,11 +123,21 @@ def audit_db(db_path: Path) -> dict:
     subjects = Counter()
     origins = Counter()
     grading = Counter()
+    text_statuses = Counter()
+    subject_stats: dict[str, Counter] = {}
     for row in rows:
         q = json.loads(row["content"])
         subjects[q.get("subject", "?")] += 1
         origins[q.get("text_origin", "unknown")] += 1
         grading[q.get("grading", "legacy")] += 1
+        text_statuses[q.get("text_status", "unknown")] += 1
+        stats = subject_stats.setdefault(q.get("subject", "?"), Counter())
+        stats["total"] += 1
+        stats[row["status"]] += 1
+        stats[f"kind:{q.get('kind', 'unknown')}"] += 1
+        stats[f"grading:{q.get('grading', 'legacy')}"] += 1
+        stats[f"text_origin:{q.get('text_origin', 'unknown')}"] += 1
+        stats[f"text_status:{q.get('text_status', 'unknown')}"] += 1
         if row["status"] != "ready":
             continue
         problems = audit_question(q)
@@ -129,8 +161,14 @@ def audit_db(db_path: Path) -> dict:
         "failed_ready_questions": len(failures),
         "passed": not failures,
         "subjects": dict(subjects),
+        "subject_statistics": {subject: dict(values) for subject, values in sorted(subject_stats.items())},
         "text_origins": dict(origins),
+        "text_statuses": dict(text_statuses),
         "grading": dict(grading),
+        "disabled_unreliable_text": sum(
+            row["status"] != "ready" and json.loads(row["content"]).get("text_status") == "image_fallback"
+            for row in rows
+        ),
         "failures": failures,
     }
 

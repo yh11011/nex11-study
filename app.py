@@ -117,7 +117,7 @@ def exam_number(q):
 
 
 def public(q):
-    return {k: q[k] for k in ('id','source_id','version','subject','year','exam','number','kind','concept','body','options','images','page','source','status')}
+    return {k: q[k] for k in ('id','source_id','version','subject','year','exam','number','kind','grading','concept','body','options','images','page','source','status')}
 
 
 def question(c, qid):

@@ -207,6 +207,15 @@ def enrich_question(source_root: Path, question: dict, opened: dict[Path, fitz.D
 
     question["text_origin"] = question.get("text_origin") or "existing_body"
     question["text_status"] = "image_fallback"
+    # An image can supplement a textual question, but cannot be its only
+    # prompt.  Keep the item (and its source metadata) for later repair while
+    # making it impossible for import_catalog() or a direct catalog consumer to
+    # publish it by accident.
+    question["status"] = "disputed"
+    reason = "未能可靠取得可獨立作答的純文字題幹；保留原卷圖片供人工修復。"
+    issue = str(question.get("issue", "")).strip()
+    if reason not in issue:
+        question["issue"] = f"{issue}；{reason}".strip("；")
     return False
 
 
@@ -220,6 +229,24 @@ def enrich_catalog(source_root: Path, catalog_path: Path = CATALOG) -> dict:
     try:
         for question in catalog.get("questions", []):
             changed += int(enrich_question(source_root, question, opened))
+            # Keep catalog status aligned with the final SQLite gate.  The API
+            # repeats this validation at import time as a second line of
+            # defence, but a catalog artifact should not misleadingly call a
+            # structurally invalid item ready either.
+            if question.get("status") == "ready":
+                # This file is invoked both as ``python scripts/...`` and as a
+                # package module by tests, so support both import roots.
+                try:
+                    from scripts.audit_question_db import audit_question
+                except ModuleNotFoundError:
+                    from audit_question_db import audit_question
+                problems = audit_question(question)
+                if problems:
+                    question["status"] = "disputed"
+                    guard = "文字／結構稽核未通過：" + "；".join(problems)
+                    issue = str(question.get("issue", "")).strip()
+                    if guard not in issue:
+                        question["issue"] = f"{issue}；{guard}".strip("；")
             status = question.get("text_status", "")
             usable += int(status == "usable")
             fallback += int(status != "usable")

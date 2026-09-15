@@ -103,3 +103,25 @@ CTF 匯入會呼叫 `scripts/audit_ctf.py` 核對每題的題幹、參賽附件�
 `ctf_series.py` 在匯入時為每題指定唯一系列、穩定排序序號及有來源的難度。原作者 Difficulty 優先；無原作者標示時，固定 points ≤100／200／300／400／其餘依序估計為入門／基礎／中階／進階／挑戰，介面明示「估計」。動態配分不作難度依據，缺少可靠資料的題目列為待評級並置後。目前 12 題原作者標示、133 題固定配分估計、132 題待評級。跨年份配分並不等於客觀難度。
 
 題目 ID、權限與作答資料不變；可作答條件仍獨立於難度。排序不會將未就緒環境包裝成可練習題。匯入輸出採暫存檔原子替換，避免線上讀到不完整 JSON。
+# Rebuilding the Study question bank
+
+Question Markdown and PDFs are build-time inputs only.  The running API serves
+the versioned JSON stored in SQLite (`question_versions.content`) and never
+reads the vault, Markdown, or PDFs for a practice request.
+
+Run the complete fail-closed rebuild (the optional second argument is the
+SQLite database to update):
+
+```bash
+./scripts/rebuild_questions.sh /home/ubuntu/study-source data/study.db
+```
+
+The command builds the catalog, repairs question groups and answerless choice
+types, extracts trustworthy text, creates crop review sheets, versions the
+catalog without deleting old question versions, and audits the resulting
+SQLite database.  It stops on the first failure.  A successful final report has
+`"failed_ready_questions": 0` and `"passed": true`.
+
+Existing attempts, drafts, and sessions are preserved: old question versions
+are deactivated rather than deleted, while new sessions select only active
+`ready` rows.

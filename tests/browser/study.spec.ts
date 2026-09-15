@@ -8,7 +8,9 @@ async function login(page: any, name = "student") {
   await expect(
     page.getByRole("heading", { name: "今天，往前一點點。" }),
   ).toBeVisible();
-  await expect(page.locator(".subject-card")).toHaveCount(12);
+  // Nine school-subject cards plus the two landing-area category cards.
+  // APCS itself lives in the separate information area.
+  await expect(page.locator(".subject-card")).toHaveCount(11);
 }
 test("desktop: login, drafts, automatic grading, history and concept navigation", async ({
   page,
