@@ -26,7 +26,8 @@ test("desktop: login, drafts, automatic grading, history and concept navigation"
   await page.locator(".subject-card").filter({ hasText: "數學 A" }).click();
   await page.getByRole("button", { name: "開始練習", exact: true }).click();
   await expect(page.locator(".question-panel")).toBeVisible();
-  await expect(page.locator(".question-image img").first()).toBeVisible();
+  await expect(page.locator(".question-instruction")).toBeVisible();
+  await expect(page.locator(".question-image")).toHaveCount(0);
   await expect(page.getByText("參考答案", { exact: true })).toHaveCount(0);
   await page
     .locator(".option")
@@ -72,7 +73,7 @@ test("school exam uses subject dropdown and exam-or-concept selection", async ({
   await expect(page.getByLabel("知識點")).toBeVisible();
   await expect(page.getByLabel("段考次別")).toHaveCount(0);
 });
-test("mobile: written self-assessment, photo zoom, no horizontal overflow", async ({
+test("mobile: written self-assessment and text-only layout", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -100,9 +101,7 @@ test("mobile: written self-assessment, photo zoom, no horizontal overflow", asyn
     path: "test-results/study-written-mobile.png",
     fullPage: true,
   });
-  await page.locator(".question-image").first().click();
-  await expect(page.getByRole("dialog", { name: "原題放大" })).toBeVisible();
-  await page.getByRole("button", { name: "關閉放大" }).click();
+  await expect(page.locator(".question-image")).toHaveCount(0);
   await page.getByRole("link", { name: "學習分析", exact: true }).click();
   await expect(page.locator(".concept-row")).toContainText("部分 1");
   await page.screenshot({
@@ -118,7 +117,7 @@ test("offline draft survives reload, and incomplete multi-select is wrong", asyn
   await page.locator(".subject-card").filter({ hasText: "數學 A" }).click();
   await page.getByRole("button", { name: "開始練習", exact: true }).click();
   await page.getByRole("button", { name: "前往第 3 題", exact: true }).click();
-  await expect(page.locator(".question-image img")).toBeVisible();
+  await expect(page.locator(".question-instruction")).toBeVisible();
   await context.setOffline(true);
   await page.locator(".option").first().click();
   await page.getByPlaceholder("記下思路，或卡住的地方…").fill("離線筆記");

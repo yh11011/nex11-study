@@ -9,10 +9,11 @@ Priority:
 1. reviewed PDF crop rectangles (`crop_rects`) for Mathematics A / Physics / Chemistry;
 2. trustworthy per-question Markdown already present in `body`;
 3. a question-sized text segment from the located source PDF page;
-4. existing body + image fallback when the text is unusable (figures/equations).
+4. otherwise quarantine the item instead of publishing an image-only prompt.
 
-Images are deliberately retained as a visual fallback. Answer/detail pages are
-never used as a source of question text.
+Question-page images are deliberately removed from the published catalog: the
+practice UI is text-only.  Answer/detail pages are never used as a source of
+question text.
 """
 from __future__ import annotations
 
@@ -43,10 +44,30 @@ ANSWER_SNIPPET = re.compile(
     re.I,
 )
 
+# PyMuPDF can expose glyphs from a PDF Symbol font as Unicode private-use
+# characters (for example ``\uf070`` instead of π).  No web font can reliably
+# render those code points because their meaning depends on the source PDF font.
+# Convert the Symbol encoding used by the supplied papers into real Unicode
+# before storing content in SQLite.
+SYMBOL_FONT_MAP = str.maketrans({
+    "\uf026": "□", "\uf028": "(", "\uf029": ")", "\uf02b": "+", "\uf02d": "−",
+    "\uf03c": "<", "\uf03d": "=", "\uf03e": ">", "\uf044": "Δ",
+    "\uf05e": "⊥", "\uf061": "α", "\uf062": "β", "\uf06a": "①",
+    "\uf06b": "②", "\uf06c": "③", "\uf070": "π", "\uf071": "θ",
+    "\uf074": "τ", "\uf076": "⃗", "\uf0a3": "≤", "\uf0b0": "°",
+    "\uf0b3": "≥", "\uf0b4": "×", "\uf0b9": "≠", "\uf0d0": "∠",
+    "\uf0d7": "×", "\uf0e6": "(", "\uf0e7": "(", "\uf0e8": "(",
+    "\uf0f6": ")", "\uf0f7": ")", "\uf0f8": ")",
+})
+
+
+def has_private_use(value: str) -> bool:
+    return any("\ue000" <= char <= "\uf8ff" for char in value)
+
 
 def clean_text(value: str) -> str:
-    """Normalize extracted text without trying to rewrite mathematical content."""
-    value = value.replace("\x00", "").replace("\u00ad", "")
+    """Normalize extracted text into browser-safe, copyable Unicode."""
+    value = value.replace("\x00", "").replace("\u00ad", "").translate(SYMBOL_FONT_MAP)
     value = value.replace("\r\n", "\n").replace("\r", "\n")
     lines = []
     for raw in value.splitlines():
@@ -70,6 +91,8 @@ def contains_answer_material(text: str) -> bool:
 
 def usable_question_text(value: str) -> bool:
     text = clean_text(value)
+    if has_private_use(text):
+        return False
     if len(re.sub(r"\s+", "", text)) < 12:
         return False
     if re.fullmatch(r"[\s\d０-９A-Ja-j.．、,，:：;；()（）\[\]\-–—/]+", text):
@@ -180,6 +203,9 @@ def enrich_question(source_root: Path, question: dict, opened: dict[Path, fitz.D
     """Mutate one catalog question; return True when canonical body changed."""
     body = clean_text(str(question.get("body", "")))
     question["body"] = body
+    # Original-page crops were only a temporary extraction aid.  Published
+    # questions must stand alone as text, not as a prompt to inspect an image.
+    question["images"] = []
     pdf = locate_pdf(source_root, question)
 
     if pdf and question.get("crop_rects"):

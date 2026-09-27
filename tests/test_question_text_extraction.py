@@ -1,6 +1,7 @@
 from scripts.extract_question_text import (
     body_is_generic,
     clean_text,
+    has_private_use,
     page_question_text,
     usable_question_text,
 )
@@ -10,6 +11,12 @@ def test_clean_text_keeps_question_content_and_normalizes_spacing():
     assert clean_text("  66.   The student ____ home.  \n\n  (A) went  ") == (
         "66. The student ____ home.\n(A) went"
     )
+
+
+def test_pdf_symbol_private_use_characters_become_unicode_math_symbols():
+    text = clean_text("f(\uf071) \uf03d sin \uf071 \uf02b \uf070，0 \uf0a3 \uf071 \uf0b3 \uf070")
+    assert text == "f(θ) = sin θ + π，0 ≤ θ ≥ π"
+    assert not has_private_use(text)
 
 
 def test_number_only_source_is_not_usable_question_text():

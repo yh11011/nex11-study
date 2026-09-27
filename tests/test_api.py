@@ -49,10 +49,13 @@ def test_auth_and_source_protection(client):
     for q in r.json():
         assert not {'answer','correct','answer_images','answer_page'} & q.keys()
         assert q['status']=='ready'
+        assert q['images']==[]
     q=r.json()[0]
     assert client.get(f"/study/api/media/{q['id']}/answer/0",headers=auth()).status_code==403
     assert client.get(f"/study/api/media/{q['id']}/question/0").status_code==401
-    assert client.get(f"/study/api/media/{q['id']}/question/0",headers=auth()).status_code==200
+    # Practice prompts are text-only; original question-page media is not
+    # published even to an authenticated learner.
+    assert client.get(f"/study/api/media/{q['id']}/question/0",headers=auth()).status_code==404
 
 
 def test_grading_idempotency_and_user_isolation(client):

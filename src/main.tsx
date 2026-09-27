@@ -1271,18 +1271,6 @@ function QuestionWork({
         </div>
         <h2>{q.concept}</h2>
         <p className="question-instruction">{q.body}</p>
-        {q.images.map((_, i) => (
-          <SecureImage
-            key={i}
-            token={token}
-            url={`/study/api/media/${q.id}/question/${i}`}
-            alt={`${q.subject} ${q.year} 年第 ${q.number} 題原題，第 ${i + 1} 部分`}
-          />
-        ))}
-        <div className="source-note">
-          <BookOpen size={14} />
-          原卷第 {q.page} 頁 · {q.source}
-        </div>
       </section>
       <aside className="answer-panel panel">
         <div className="answer-heading">

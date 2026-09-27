@@ -67,6 +67,8 @@ def audit_question(q: dict) -> list[str]:
         problems.append("題幹仍是圖片／原卷提示文字，不是正式題目")
     if q.get("text_status") == "image_fallback":
         problems.append("文字擷取仍為 image_fallback")
+    if any("\ue000" <= char <= "\uf8ff" for char in body):
+        problems.append("題幹仍含 PDF 私用字元，瀏覽器無法可靠顯示")
 
     if kind in ("single", "multiple"):
         if len(options) < 2:
