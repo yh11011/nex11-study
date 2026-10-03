@@ -8,9 +8,9 @@ async function login(page: any, name = "student") {
   await expect(
     page.getByRole("heading", { name: "今天，往前一點點。" }),
   ).toBeVisible();
-  // Nine school-subject cards plus the two landing-area category cards.
-  // APCS itself lives in the separate information area.
-  await expect(page.locator(".subject-card")).toHaveCount(11);
+  // Optional vocabulary card follows the configured feature flag.
+  const vocabulary = await page.getByRole('link',{name:'英文生字',exact:true}).count();
+  await expect(page.locator(".subject-card")).toHaveCount(11 + vocabulary);
 }
 test("desktop: login, drafts, automatic grading, history and concept navigation", async ({
   page,
@@ -256,4 +256,21 @@ test('series are ordered by difficulty and preserve completed progress',async({p
  await page.getByLabel('搜尋題目或年度').fill('');
  await page.screenshot({path:'test-results/ctf-series-mobile.png',fullPage:true});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2)).toBe(false);
+});
+
+test('MCP setup and private summaries on desktop and mobile', async ({page})=>{
+ await login(page,'mcp-student');
+ await page.getByRole('link',{name:'AI 連接與摘要',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'AI 連接與學習摘要'})).toBeVisible();
+ await expect(page.getByLabel('MCP 網址')).toHaveValue('https://nex11.me/study/mcp');
+ await expect(page.getByText('尚無摘要。',{exact:false})).toBeVisible();
+ await page.route('**/study/api/learning-summaries?*',route=>route.fulfill({json:{items:[{id:'isolated-summary',title:'RSA 學習重點',content:'**模數**與金鑰的關係。',concepts:['RSA'],sources:['private-ctf'],created:1700000000}],total:1,next_offset:null}}));
+ await page.getByRole('button',{name:'重新整理摘要'}).click();
+ await expect(page.getByRole('heading',{name:'RSA 學習重點'})).toBeVisible();
+ await expect(page.locator('article strong')).toHaveText('模數');
+ await page.screenshot({path:'test-results/study-mcp-desktop.png',fullPage:true});
+ await page.setViewportSize({width:390,height:844});
+ await expect(page.getByRole('heading',{name:'AI 連接與學習摘要'})).toBeVisible();
+ await page.screenshot({path:'test-results/study-mcp-mobile.png',fullPage:true});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
 });

@@ -4,3 +4,6 @@ python-jose[cryptography]==3.4.0
 httpx==0.28.1
 pymupdf==1.25.5
 pytest==8.3.5
+mcp==1.30.0
+starlette==0.46.2
+sse-starlette==2.4.1

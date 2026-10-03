@@ -1422,7 +1422,8 @@ legend {
   }
   .sidebar nav {
     display: flex;
-    justify-content: space-around;
+    justify-content: flex-start;
+    overflow-x: auto;
     margin: 0;
     gap: 2px;
   }
@@ -1432,6 +1433,7 @@ legend {
     gap: 3px;
     flex-direction: column;
     min-width: 58px;
+    flex-shrink: 0;
     border-radius: 7px;
   }
   .sidebar nav a svg {

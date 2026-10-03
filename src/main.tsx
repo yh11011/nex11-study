@@ -33,6 +33,7 @@ import "katex/dist/katex.min.css";
 import "./style.css";
 import { Library } from "./Library";
 import { Notes } from "./Notes";
+import { Mcp } from "./Mcp";
 
 type Question = {
   id: string;
@@ -298,6 +299,7 @@ function App() {
             ["gsat", "學測", BookMarked],
             ["information", "資訊類", Code2],
             ["notes", "Markdown 筆記", BookMarked],
+            ["mcp", "AI 連接與摘要", Globe2],
             ["review", "錯題複習", RotateCcw],
             ["analytics", "學習分析", ChartNoAxesCombined],
             ["history", "作答紀錄", History],
@@ -352,6 +354,7 @@ function App() {
                     review: "錯題複習",
                     analytics: "學習分析",
                     history: "作答紀錄",
+                    mcp: "AI 連接與摘要",
                   } as Record<string, string>
                 )[active] || "Study"}
           </span>
@@ -371,6 +374,7 @@ function App() {
             )}
             {active === "gsat" && (access?.gsat ? <Library key={token+"gsat"} track="gsat" api={api} token={token}/> : <p>此帳號沒有可存取的學測資料。</p>)}
             {active === "ctf" && <Library key={token+"ctf"} track="ctf" api={api} token={token} />}
+            {active === "mcp" && <Mcp key={uid} api={api} />}
             {active === "notes" && <Notes key={uid} api={api} uid={uid} />}
             {active === "information" && <><h1>資訊類</h1><div className="subject-grid"><button className="subject-card" onClick={() => navigate("practice/APCS")}><h2>APCS</h2><p>程式識讀、演算法與資料結構</p></button><button className="subject-card" onClick={() => navigate("ctf")}><h2>CTF</h2><p>CSAW 題庫、旗標驗證與五日練習</p></button></div></>}
             {active === "home" && (

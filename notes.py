@@ -52,3 +52,5 @@ def install(app,user,root):
         if body.sha:payload['sha']=body.sha
         r=github(endpoint(cfg,path),'PUT',payload)
         return {'name':path,'sha':r['content']['sha'],'commit':r['commit']['sha'],'synced':True}
+
+    return {'listing':listing,'read':read}

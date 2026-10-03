@@ -6,7 +6,7 @@ import re
 import sqlite3
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -21,7 +21,12 @@ ROOT = Path(__file__).parent
 DB_PATH = Path(os.environ.get('STUDY_DB', ROOT / 'data/study.db'))
 CATALOG_PATH = ROOT / 'data/catalog.json'
 AUTH_URL = os.environ.get('AUTH_SERVICE_URL', 'http://127.0.0.1:615')
-app = FastAPI(title='Study', docs_url=None, redoc_url=None, openapi_url=None)
+@asynccontextmanager
+async def lifespan(app):
+    async with study_mcp.session_manager.run():
+        yield
+
+app = FastAPI(lifespan=lifespan, title='Study', docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @contextmanager
@@ -160,10 +165,13 @@ def login(body: Login, response: Response):
 
 @app.middleware('http')
 async def headers(request, call_next):
+    if request.scope['path'] == '/study/mcp':
+        request.scope['path'] = '/study/mcp/'
+        request.scope['raw_path'] = b'/study/mcp/'
     response = await call_next(request)
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['Referrer-Policy'] = 'same-origin'
-    if '/api/' in request.url.path:
+    if '/api/' in request.url.path or '/mcp' in request.url.path or '/.well-known/' in request.url.path:
         response.headers['Cache-Control'] = 'no-store'
     return response
 
@@ -405,9 +413,11 @@ def media(qid:str,category:Literal['question','answer'],index:int,uid=Depends(us
 
 init_db()
 from library import install as install_library
-install_library(app, db, user, ROOT)
+library_access = install_library(app, db, user, ROOT)
 from notes import install as install_notes
-install_notes(app, user, ROOT)
+notes_access = install_notes(app, user, ROOT)
+from study_mcp import install as install_mcp
+study_mcp = install_mcp(app, db, user, ROOT, unpack, question, library_access, notes_access, analytics)
 
 
 @app.get('/study/{path:path}')

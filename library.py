@@ -94,3 +94,5 @@ def install(app,db,user,root):
         with db() as c:
             ensure(c,uid,iid);c.execute('UPDATE library_progress SET revealed=1,updated=? WHERE user_id=? AND item_id=?',(time.time(),uid,iid))
         return {'solution':item.get('solution','沒有解答')}
+
+    return {'listing':listing,'get':get,'safe':safe,'asset_allowed':asset_allowed}
