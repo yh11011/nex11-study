@@ -32,7 +32,7 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import "./style.css";
 import { Library } from "./Library";
-import { Notes } from "./Notes";
+const Notes = React.lazy(() => import("./Notes").then(m => ({default:m.Notes})));
 import { Mcp } from "./Mcp";
 
 type Question = {
@@ -279,9 +279,10 @@ function App() {
     navigate("home");
   };
   const updated = () => setRefresh((v) => v + 1);
-  const active = route.split("/")[0];
+  const editor = location.pathname.replace(/\/$/, "") === "/study/editor";
+  const active = editor && route !== "login" ? "notes" : route.split("/")[0];
   return (
-    <div className="shell">
+    <div className={editor ? "shell editor-shell" : "shell"}>
       <aside className="sidebar">
         <a className="brand" href="#home">
           <span className="brand-icon">
@@ -355,6 +356,7 @@ function App() {
                     analytics: "學習分析",
                     history: "作答紀錄",
                     mcp: "AI 連接與摘要",
+                    notes: editor ? "筆記工作區" : "知識庫",
                   } as Record<string, string>
                 )[active] || "Study"}
           </span>
@@ -375,7 +377,7 @@ function App() {
             {active === "gsat" && (access?.gsat ? <Library key={token+"gsat"} track="gsat" api={api} token={token}/> : <p>此帳號沒有可存取的學測資料。</p>)}
             {active === "ctf" && <Library key={token+"ctf"} track="ctf" api={api} token={token} />}
             {active === "mcp" && <Mcp key={uid} api={api} />}
-            {active === "notes" && <Notes key={uid} api={api} uid={uid} />}
+            {active === "notes" && <React.Suspense fallback={<p>正在載入筆記工作區…</p>}><Notes key={uid} api={api} uid={uid} editor={editor} /></React.Suspense>}
             {active === "information" && <><h1>資訊類</h1><div className="subject-grid"><button className="subject-card" onClick={() => navigate("practice/APCS")}><h2>APCS</h2><p>程式識讀、演算法與資料結構</p></button><button className="subject-card" onClick={() => navigate("ctf")}><h2>CTF</h2><p>CSAW 題庫、旗標驗證與五日練習</p></button></div></>}
             {active === "home" && (
               <Home stats={stats} catalog={catalog} sessions={sessions} showGsat={Boolean(access?.gsat)} />

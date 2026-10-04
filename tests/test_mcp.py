@@ -21,11 +21,13 @@ def mcp_client(tmp_path,monkeypatch):
     (private/'ctf.json').write_text(json.dumps([item]));(private/'gsat.json').write_text(json.dumps([{**item,'id':'public-paper','track':'gsat','visibility':'public','solution':'','assets':item['assets']}]))
     (private/'notes-config.json').write_text(json.dumps({'owner_user_id':'1','repo':'test/vault','folder':'notes','branch':'main'}))
     import notes
+    from notes_vault import Vault
     def github(endpoint,method='GET',payload=None):
         assert method=='GET'
-        if 'memo.md' in endpoint:return {'type':'file','encoding':'base64','size':7,'content':base64.b64encode(b'RSA memo').decode(),'sha':'a'*40}
-        return [{'type':'file','name':'memo.md','sha':'a'*40}]
+        if '/git/ref/' in endpoint:return {'object':{'sha':'b'*40}}
+        return {'tree':[], 'truncated':False}
     monkeypatch.setattr(notes,'github',github)
+    monkeypatch.setattr(Vault,'git_records',lambda v,head,tree: ([{'name':'memo.md','content':'RSA memo','sha':'a'*40,'updated':''}],[]))
     @contextmanager
     def db():
         c=sqlite3.connect(tmp_path/'study.db');c.row_factory=sqlite3.Row

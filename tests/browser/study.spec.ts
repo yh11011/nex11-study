@@ -164,7 +164,6 @@ test('nex login, GSAT and private CTF boundary', async ({page})=>{
 
 test('Markdown autosave uses GitHub SHA',async({page})=>{
  let content='# 初始\n',sha='a'.repeat(40),writes=0;
- await page.route('**/study/api/notes',r=>r.fulfill({json:{repo:'test/vault',folder:'10-Notes',files:[{name:'筆記.md'}]}}));
  await page.route('**/study/api/notes/*',async r=>{
   if(r.request().method()==='PUT'){
    const body=r.request().postDataJSON();expect(body.sha).toBe(sha);content=body.content;sha='b'.repeat(40);writes++;
@@ -172,7 +171,8 @@ test('Markdown autosave uses GitHub SHA',async({page})=>{
    await r.fulfill({json:{sha,commit:'test',synced:true}});
   }else await r.fulfill({json:{name:'筆記.md',content,sha}});
  });
- await login(page);await page.goto('/study/#notes');
+ await page.route('**/study/api/notes/index**',r=>r.fulfill({json:{head:'a'.repeat(40),files:[{name:'筆記.md',content:'',sha}]}}));
+ await login(page);await page.goto('/study/editor/');
  await page.getByRole('button',{name:'筆記.md',exact:true}).click();
  await page.getByLabel('Markdown 筆記內容').fill('# 新內容\n\n測試自動同步');
  await expect(page.getByRole('status')).toContainText('已同步 GitHub',{timeout:10000});
@@ -183,12 +183,12 @@ test('Markdown autosave uses GitHub SHA',async({page})=>{
 
 test('Markdown conflict preserves draft and renders remote for merging',async({page})=>{
  let content='# GitHub 原稿',sha='a'.repeat(40);
- await page.route('**/study/api/notes',r=>r.fulfill({json:{repo:'test/vault',folder:'10-Notes',files:[{name:'衝突.md'}]}}));
  await page.route('**/study/api/notes/*',async r=>{
   if(r.request().method()==='PUT') await r.fulfill({status:409,json:{detail:'GitHub 版本已變更'}});
   else await r.fulfill({json:{name:'衝突.md',content,sha}});
  });
- await login(page);await page.goto('/study/#notes');await page.getByRole('button',{name:'衝突.md',exact:true}).click();
+ await page.route('**/study/api/notes/index**',r=>r.fulfill({json:{head:'a'.repeat(40),files:[{name:'衝突.md',content:'',sha}]}}));
+ await login(page);await page.goto('/study/editor/');await page.getByRole('button',{name:'衝突.md',exact:true}).click();
  await page.getByLabel('Markdown 筆記內容').fill('# 我的未同步筆記');
  content='# Obsidian 的新內容';sha='b'.repeat(40);
  await expect(page.getByRole('status')).toContainText('GitHub 版本已變更',{timeout:10000});
@@ -198,6 +198,7 @@ test('Markdown conflict preserves draft and renders remote for merging',async({p
  await page.reload();await page.getByRole('button',{name:'衝突.md',exact:true}).click();
  await expect(page.getByLabel('Markdown 筆記內容')).toHaveValue('# 我的未同步筆記');
 });
+
 
 test('owner downloads RSA within series; blocked tasks remain gated',async({page})=>{
  await login(page,'yh-test');await page.goto('/study/#ctf');

@@ -1,0 +1,256 @@
+import { test, expect, Page } from "@playwright/test";
+const A = "11111111-1111-4111-8111-111111111111",
+  B = "22222222-2222-4222-8222-222222222222";
+async function setup(page: Page) {
+  let rows: any[] = [
+    {
+      name: "學習/RSA.md",
+      id: A,
+      title: "RSA",
+      content: `---\nstudy_id: ${A}\n---\n# RSA\n\n[[id:${B}|質數]]\n\n## 公式\n\n測試全文檢索`,
+      sha: "a".repeat(40),
+      categories: ["密碼學"],
+      tags: ["crypto"],
+      links: [
+        { name: "學習/質數.md", id: B, target: "id:" + B, status: "resolved" },
+      ],
+      backlinks: [],
+      updated: "2026-10-04",
+    },
+    {
+      name: "學習/質數.md",
+      id: B,
+      title: "質數",
+      content: `---\nstudy_id: ${B}\n---\n# 質數\n\n素數內容`,
+      sha: "b".repeat(40),
+      categories: [],
+      tags: [],
+      links: [],
+      backlinks: [{ name: "學習/RSA.md", title: "RSA", id: A }],
+      updated: "2026-10-03",
+    },
+  ];
+  await page.route("**/study/api/notes/**", async (route) => {
+    const url = new URL(route.request().url()),
+      path = decodeURIComponent(url.pathname.slice("/study/api/notes/".length));
+    const method = route.request().method();
+    if (path === "index") {
+      const q = url.searchParams.get("q") || "";
+      await route.fulfill({
+        json: {
+          head: "c".repeat(40),
+          files: rows.map((n) => ({
+            ...n,
+            content: "",
+            match: (n.name + n.content).includes(q),
+          })),
+        },
+      });
+      return;
+    }
+    if (path.startsWith("categories/")) {
+      const n = rows.find((n) => n.name === path.slice(11));
+      n.categories = route.request().postDataJSON().values;
+      n.sha = "d".repeat(40);
+      await route.fulfill({ json: { values: n.categories } });
+      return;
+    }
+    if (path === "operation") {
+      const op = route.request().postDataJSON(),
+        n = rows.find((n) => n.name === op.path);
+      if (op.action === "move") {
+        const before = n.name;
+        n.name = op.destination;
+        rows.forEach((r) =>
+          r.links?.forEach((l: any) => {
+            if (l.name === before) l.name = n.name;
+          }),
+        );
+        await route.fulfill({ json: { name: n.name } });
+      } else if (op.action === "delete") {
+        n.name = "Study-Trash/trash/" + n.name;
+        await route.fulfill({ json: { name: n.name } });
+      } else {
+        n.name = n.name.split("/").slice(2).join("/");
+        await route.fulfill({ json: { name: n.name } });
+      }
+      return;
+    }
+    if (path === "migration/preview") {
+      await route.fulfill({
+        json: {
+          token: "preview",
+          head: "c".repeat(40),
+          report: [
+            {
+              name: "Legacy.md",
+              id: A,
+              links: 1,
+              before: "# old",
+              after: "# updated",
+            },
+          ],
+        },
+      });
+      return;
+    }
+    if (path === "migration/apply") {
+      await route.fulfill({
+        json: { changed: 1, before: "c".repeat(40), commit: "d".repeat(40) },
+      });
+      return;
+    }
+    if (method === "PUT") {
+      const body = route.request().postDataJSON();
+      let n = rows.find((n) => n.name === path);
+      if (!n) {
+        n = {
+          name: path,
+          id: body.content.match(/study_id: (.+)/)?.[1],
+          title: path,
+          links: [],
+          backlinks: [],
+        };
+        rows.push(n);
+      }
+      if (n.id)
+        expect(body.content).toMatch(
+          new RegExp("^---\\nstudy_id: " + n.id + "\\n"),
+        );
+      n.content = body.content;
+      n.sha = "e".repeat(40);
+      await route.fulfill({ json: n });
+      return;
+    }
+    const n = rows.find((n) => n.name === path);
+    await route.fulfill(
+      n ? { json: n } : { status: 404, json: { detail: "找不到筆記" } },
+    );
+  });
+  await page.goto("/study/#login");
+  await page.getByLabel("帳號或 Email").fill("yh-test");
+  await page.getByLabel("密碼", { exact: true }).fill("study-test-password");
+  await page.getByRole("button", { name: "進入 Study", exact: true }).click();
+  return () => rows;
+}
+test("knowledge views are read-only, search fulltext, edit categories and follow fixed ID", async ({
+  page,
+}) => {
+  const rows = await setup(page);
+  await page.goto("/study/#notes");
+  await expect(page.getByRole("heading", { name: "整理儀表板" })).toBeVisible();
+  await expect(page.getByLabel("Markdown 筆記內容")).toHaveCount(0);
+  await page.getByLabel("搜尋筆記").fill("測試全文");
+  await expect(page.locator(".vault-note-list button")).toHaveCount(1);
+  await page.locator(".vault-note-list button").click();
+  await expect(page.locator(".vault-markdown")).toContainText("測試全文檢索");
+  await page.getByLabel("筆記分類").fill("密碼學, 複習");
+  await page.getByRole("button", { name: "儲存分類" }).click();
+  await expect(page.getByRole("status")).toContainText("分類已儲存");
+  expect(rows()[0].categories).toEqual(["密碼學", "複習"]);
+  await page
+    .locator(".vault-markdown")
+    .getByRole("link", { name: "質數" })
+    .click();
+  await expect(page.locator(".vault-markdown")).toContainText("素數內容");
+  await expect(
+    page.getByRole("link", { name: "開啟編輯工作區 ↗" }),
+  ).toHaveAttribute("href", new RegExp(B));
+  await page.getByLabel("搜尋筆記").fill("");
+  await page.getByRole("button", { name: "關係圖", exact: true }).click();
+  await expect(page.getByRole("img", { name: "筆記關係圖" })).toBeVisible();
+  await page.getByText("關係清單（", { exact: false }).click();
+  await page
+    .getByRole("button", { name: "閱讀 RSA", exact: true })
+    .press("Enter");
+  await expect(page.locator(".vault-markdown")).toContainText("測試全文檢索");
+  await page.screenshot({
+    path: "test-results/notes-viewer.png",
+    fullPage: true,
+  });
+});
+test("editor tabs preserve drafts and file moves preserve stable links", async ({
+  page,
+}) => {
+  const rows = await setup(page);
+  await page.goto("/study/editor/?note=" + A);
+  await expect(page.getByLabel("Markdown 筆記內容")).toHaveValue(/RSA/);
+  await page.getByRole("button", { name: "插入筆記連結" }).click();
+  await page.getByLabel("尋找連結筆記").fill("質數");
+  await page
+    .locator(".vault-picker")
+    .getByRole("button", { name: "質數" })
+    .click();
+  await expect(page.getByLabel("Markdown 筆記內容")).toHaveValue(new RegExp(B));
+  await expect(page.getByRole("status")).toContainText("已同步 GitHub", {
+    timeout: 10000,
+  });
+  await page.getByRole("button", { name: "改名／搬移" }).click();
+  await page.getByLabel("目的筆記路徑").fill("主題/RSA 重點.md");
+  await page.getByRole("button", { name: "確認搬移" }).click();
+  await expect(page.locator(".vault-note-heading small")).toHaveText(
+    "主題/RSA 重點.md",
+  );
+  expect(rows()[0].id).toBe(A);
+  await page.getByRole("button", { name: "移至垃圾桶", exact: true }).click();
+  await page.getByRole("button", { name: "確認移至垃圾桶" }).click();
+  await page.getByRole("button", { name: "垃圾桶", exact: true }).click();
+  await page.getByRole("button", { name: "恢復", exact: true }).click();
+  await expect(page.locator(".vault-note-heading small")).toHaveText(
+    "主題/RSA 重點.md",
+  );
+  expect(rows()[0].id).toBe(A);
+  await page.getByRole("button", { name: "固定 ID 導入" }).click();
+  await page.getByRole("button", { name: "產生遷移預覽" }).click();
+  await expect(page.getByText("Legacy.md", { exact: false })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "確認預覽並套用至 Vault" }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: "test-results/notes-editor.png",
+    fullPage: true,
+  });
+});
+test("mobile editor panels allow reading and category management", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page);
+  await page.goto("/study/editor/?note=" + A);
+  await expect(page.getByLabel("Markdown 筆記內容")).toBeVisible();
+  await page.getByRole("button", { name: "屬性與關聯" }).click();
+  await expect(page.getByLabel("筆記分類")).toBeVisible();
+  await page.getByRole("button", { name: "檔案與檢視" }).click();
+  await expect(page.getByLabel("新筆記路徑")).toBeVisible();
+  await page.getByRole("button", { name: "筆記", exact: true }).click();
+  await page.screenshot({
+    path: "test-results/notes-mobile.png",
+    fullPage: true,
+  });
+});
+
+test("both tabs autosave even when the first is inactive", async ({ page }) => {
+  const rows = await setup(page);
+  await page.goto("/study/editor/?note=" + A);
+  const first = page.locator(".vault-edit:visible textarea");
+  await expect(first).toHaveValue(/RSA/);
+  await first.fill(`# RSA\n\n第一篇的新草稿`);
+  await page
+    .locator(".vault-tree summary")
+    .getByText("學習", { exact: true })
+    .click();
+  await page
+    .locator(".vault-tree")
+    .getByRole("button", { name: "質數.md", exact: true })
+    .click();
+  await expect(page.getByRole("tab")).toHaveCount(2);
+  await page
+    .locator(".vault-edit:visible textarea")
+    .fill(`# 質數\n\n第二篇的新草稿`);
+  await expect.poll(() => rows()[0].content).toContain("第一篇的新草稿");
+  await expect.poll(() => rows()[1].content).toContain("第二篇的新草稿");
+  await page.getByRole("tab", { name: "RSA", exact: true }).click();
+  await expect(page.locator(".vault-edit:visible textarea")).toHaveValue(
+    /第一篇的新草稿/,
+  );
+});

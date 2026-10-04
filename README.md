@@ -73,12 +73,30 @@ API 測試使用臨時資料庫與測試金鑰。瀏覽器測試啟動 8161 隔�
 
 - `/study/#gsat`：匿名可讀完整學測原卷；111–115 年共 35 份、135 個 PDF。其他參考附件只供 YH。
 - `/study/#ctf`：277 題、分類／環境篩選、參賽附件、旗標比對、私有筆記與解答揭露紀錄；目前限 YH。
-- `/study/#notes`：YH 的 `yh11011/obsidian-vault/main/10-Notes` Markdown 編輯器。停筆 2 秒後寫 GitHub，SHA 衝突回 409 並保留草稿；無未存修改時每 15 秒更新遠端版本。圖片預覽不自動請求外網，HTML 不執行。Obsidian 本機端仍需既有 Git 同步工具拉取。
+- `/study/#notes`：整個私人 Vault 的知識檢視入口：閱讀、全文搜尋、資料夾／標籤／網站分類、全域及鄰近關係圖、最近更新／未分類／孤立筆記／待整理連結。只有分類操作會修改 YAML，正文編輯前往獨立工作區。
+- `/study/editor/`：Obsidian 風格工作區，支援資料夾樹、多筆記分頁、Markdown 編輯／預覽、大綱、反向連結、連結選擇器及改名／搬移／垃圾桶恢復。停筆 2 秒自動同步；每個分頁各自保存草稿，以帳號與固定 ID 隔離，沿用舊路徑草稿。`Ctrl/Cmd+S` 手動同步；預設編輯正文，切換「完整 Markdown」可編輯 YAML。圖片／附件僅呈現文字連結，HTML 不執行。Obsidian 本機仍需既有 Git 同步工具拉取。
+
 - `GET /study/api/me`：Study 本地角色；YH 的 auth sub=1 已登記 admin。私人資源授權依 owner ID，不是所有 admin 或登入者。
 
 匯入腳本：`scripts/import_gsat.py`（需 requests / beautifulsoup4）、`scripts/import_ctf.py`（標準庫）。來源與清單保留於 `data/private`，不放 dist，也不提交版本控制。完整安全與授權判斷見 `docs/SOURCES_AND_RIGHTS.md`、`sandbox/README.md`。
 
-筆記後端使用既有 `gh` 系統帳號授權，由 CLI 透過 stdin 傳 JSON；不向瀏覽器傳送 GitHub token。固定 repo / branch / folder / owner 存於 `data/private/notes-config.json`。服務環境必須可讀相應 gh 授權。測試 mock GitHub，不寫正式 Vault。只提供 Markdown 讀寫，沒有刪除／任意 repository 操作 API。
+筆記後端使用既有 `gh` 系統授權；GitHub token 不傳給瀏覽器。repo / branch / owner 存於 `data/private/notes-config.json`，原 folder 設定保留但收錄範圍已擴為整個 Vault。非隱藏 `.md` 遞迴收錄，UTF-8 上限 200,000 bytes，排除 symlink 與保留目錄 `Study-Trash`。GitHub 截斷清單不更新索引；離線可看上次索引，不能寫入。
+
+索引及 Git bare 快取存於 `data/private/notes-index.json`、`data/private/notes-vault.git`；不檢出或執行 Vault 程式。Git 全歷史提供每篇最近提交時間，首次建立在背景進行，之後每 15 秒檢查遠端版本。前端只載入索引，正文按需讀取，全文搜尋在後端執行。關係圖用 Canvas，列表與遷移預覽分頁呈現。
+
+固定 ID 存於 YAML `study_id`（UUID），網站分類存於 `study_categories`（字串陣列）；其餘屬性與正文保留。網站新增連結格式 `[[id:UUID|標題]]`，可帶 `#標題` 錨點；改名／搬移不變更 ID。既有 Wiki 與相對 Markdown 連結仍可解析，重名／未找到目標顯示待整理。**ID 連結由網站解析，Obsidian 原生不會自動解析此自訂格式。**
+
+工作區的「固定 ID 導入」先產生差異預覽，確認後才整批套用。無法解析的連結保持原文；重複／無效 ID、無法安全更新的 YAML 與超限筆記不自動修改。多檔案操作建立一個 Git tree／commit，再以 `force:false` 更新分支，衝突不覆寫遠端。整批套用採背景工作，可返回頁面查看結果。保留原／新 commit；需要回復時在本機 Vault 對遷移 commit 執行 `git revert <commit>`，不要強制推送。未完成 ID 導入、仍有路徑反向連結的筆記不能搬移，避免失效。
+
+刪除採軟刪除至 `Study-Trash/<操作UUID>/<原路徑>`，恢復保留 ID，目的路徑已存在時拒絕覆寫。私人索引、預覽、背景工作狀態與 Vault 不提交至 Study repository。測試用隔離資料與 GitHub mock，不寫正式 Vault。
+
+筆記 API（全部要求 Vault 擁有者登入）：
+
+- `GET /study/api/notes`、`GET/PUT /study/api/notes/{path}`：相容檔案清單及安全子路徑讀寫，PUT 保留 SHA 衝突檢查。舊單層檔名仍對應原 folder；新工作區以 `vault_root=true` 明確指定根目錄語意。
+- `GET /study/api/notes/index?q=...&refresh=true`：metadata、圖關係、全文比對及背景更新狀態，無正文；`GET /study/api/notes/by-id/{id}`：ID 讀取。
+- `PUT /study/api/notes/categories/{path}`：`{sha, values}`；`POST /study/api/notes/operation`：`{head, action, path, destination}`，action 為 move／delete／restore。
+- `POST /study/api/notes/migration/preview`：基準 commit、token 與變更摘要；`GET /study/api/notes/migration/diff?token=...&path=...`：單篇差異。
+- `POST /study/api/notes/migration/apply?background=true`：`{token}`；`GET /study/api/notes/migration/status?job=...`：進度及原／新 commit。
 
 新增資料表只包含 Study 角色與 library_progress，不更動既有作答。遷移及回復計畫見 `docs/EXPANSION_PLAN.md`。所有 pytest 僅收集 `tests/`，避免執行下載題庫裡的測試檔。
 
