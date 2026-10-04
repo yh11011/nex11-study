@@ -267,4 +267,4 @@ def install(app, user, root):
             sha = __import__('hashlib').sha1(b'blob ' + str(len(content.encode())).encode() + b'\0' + content.encode()).hexdigest()
             return {'name': path, 'id': note_id, 'sha': sha, 'content': content, 'commit': commit, 'synced': True}
 
-    return {'listing': listing, 'read': read}
+    return {'listing': listing, 'read': read, 'vault': vault, 'write': write, 'categories': categories, 'operation': operation, 'migration_preview': migration_preview, 'migration_diff': migration_diff, 'migration_apply': migration_apply, 'migration_status': migration_status}

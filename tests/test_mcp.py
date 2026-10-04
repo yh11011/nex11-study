@@ -22,12 +22,10 @@ def mcp_client(tmp_path,monkeypatch):
     (private/'notes-config.json').write_text(json.dumps({'owner_user_id':'1','repo':'test/vault','folder':'notes','branch':'main'}))
     import notes
     from notes_vault import Vault
-    def github(endpoint,method='GET',payload=None):
-        assert method=='GET'
-        if '/git/ref/' in endpoint:return {'object':{'sha':'b'*40}}
-        return {'tree':[], 'truncated':False}
-    monkeypatch.setattr(notes,'github',github)
-    monkeypatch.setattr(Vault,'git_records',lambda v,head,tree: ([{'name':'memo.md','content':'RSA memo','sha':'a'*40,'updated':''}],[]))
+    from test_notes import Remote
+    remote=Remote();remote.files={'memo.md':'RSA memo'}
+    monkeypatch.setattr(notes,'github',remote.github)
+    monkeypatch.setattr(Vault,'git_records',lambda v,head,tree: remote.records(head,tree))
     @contextmanager
     def db():
         c=sqlite3.connect(tmp_path/'study.db');c.row_factory=sqlite3.Row
@@ -42,8 +40,8 @@ def mcp_client(tmp_path,monkeypatch):
         if not authorization.startswith('Bearer web-'):raise HTTPException(401)
         return authorization[11:]
     async def authenticate(token):
-        if token not in ('one','two','read','write'):raise HTTPException(401,'invalid')
-        return {'sub':'2' if token=='two' else '1','scope': 'study:summary:write' if token=='write' else 'study:read' if token=='read' else 'study:read study:summary:write'}
+        if token not in ('one','two','read','write','full','other-full'):raise HTTPException(401,'invalid')
+        return {'sub':'2' if token in ('two','other-full') else '1','scope': 'study:read study:notes:write' if token in ('full','other-full') else 'study:summary:write' if token=='write' else 'study:read' if token=='read' else 'study:read study:summary:write'}
     monkeypatch.setattr(study_mcp,'authenticate',authenticate)
     app=FastAPI();lib=install_library(app,db,user,tmp_path);ns=install_notes(app,user,tmp_path)
     def question(c,id):
@@ -78,8 +76,9 @@ def test_protocol_catalog_and_auth(mcp_client):
     init=rpc(c,'initialize',{'protocolVersion':'2025-11-25','capabilities':{},'clientInfo':{'name':'test','version':'1'}})
     assert init.status_code==200
     tools=rpc(c,'tools/list').json()['result']['tools']
-    assert len(tools)==8
-    assert [t['name'] for t in tools if not t['annotations']['readOnlyHint']]==['save_learning_summary']
+    assert len(tools)==18
+    assert {t['name'] for t in tools if not t['annotations']['readOnlyHint']}=={'save_learning_summary','write_note','set_note_categories','manage_note','apply_note_migration'}
+    assert next(t for t in tools if t['name']=='write_note')['_meta']['securitySchemes'][0]['scopes']==['study:notes:write']
     catalog=data(call(c,'list_catalog',token='two'))
     assert catalog['library']=={'gsat':1,'ctf':0}
     assert data(call(c,'search',{'kind':'ctf'},'two'))['items']==[]
@@ -151,6 +150,59 @@ def test_canonical_endpoint_has_no_redirect(client,monkeypatch):
     r=client.post('/study/mcp',follow_redirects=False,headers={'Authorization':'Bearer isolated','Accept':'application/json, text/event-stream'},json={'jsonrpc':'2.0','id':1,'method':'tools/list'})
     assert r.status_code==200,r.text
     assert r.headers['cache-control']=='no-store'
-    assert len(r.json()['result']['tools'])==8
+    assert len(r.json()['result']['tools'])==18
     r=client.post('/study/mcp',follow_redirects=False,json={})
     assert r.status_code==401 and study_mcp.METADATA in r.headers['www-authenticate']
+
+
+def test_complete_note_management_and_scope(mcp_client):
+    c=mcp_client
+    args={'path':'Folder/New.md','content':'# New\n#topic\n[[memo]]'}
+    assert call(c,'write_note',args,'one')['isError']
+    assert call(c,'write_note',args,'other-full')['isError']
+    created=data(call(c,'write_note',args,'full'))
+    assert created['id'] and created['commit']
+    assert call(c,'write_note',args,'full')['isError']  # retry cannot overwrite
+    listed=data(call(c,'list_notes',{'query':'topic'}))
+    assert listed['total']==1 and listed['items'][0]['id']==created['id']
+    read=data(call(c,'read_note',{'reference':created['id']}))
+    assert 'study_id:' in read['text']
+    assert call(c,'write_note',{**args,'sha':'0'*40},'full')['isError']
+    updated=data(call(c,'write_note',{'path':args['path'],'content':read['text']+'\nUpdated details','sha':read['sha']},'full'))
+    assert updated['sha']!=read['sha']
+    read=data(call(c,'read_note',{'reference':created['id']}))
+    assert 'Updated details' in read['text']
+    cats=data(call(c,'set_note_categories',{'reference':created['id'],'values':['AI'],'sha':read['sha']},'full'))
+    assert cats['values']==['AI']
+    assert data(call(c,'list_notes',{'category':'AI'}))['total']==1
+    relations=data(call(c,'inspect_note_relations',{'reference':created['id']}))
+    assert relations['total']==1
+    head=data(call(c,'list_notes'))['head']
+    removed=data(call(c,'manage_note',{'action':'delete','reference':created['id'],'head':head},'full'))
+    assert removed['name'].startswith('Study-Trash/')
+    trash=data(call(c,'list_notes',{'view':'trash'})); assert trash['total']==1
+    restored=data(call(c,'manage_note',{'action':'restore','reference':removed['name'],'head':trash['head']},'full'))
+    assert restored['name']==args['path']
+    head=data(call(c,'list_notes'))['head']
+    moved=data(call(c,'manage_note',{'action':'move','reference':created['id'],'destination':'Moved.md','head':head},'full'))
+    assert moved['name']=='Moved.md'
+    assert data(call(c,'read_note',{'reference':created['id']}))['name']=='Moved.md'
+
+
+def test_note_migration_pagination_diff_and_apply(mcp_client):
+    import time
+    c=mcp_client
+    preview=data(call(c,'preview_note_migration',{'limit':1}))
+    assert preview['changed']==1
+    same=data(call(c,'preview_note_migration',{'token':preview['token'],'limit':1}))
+    assert same['token']==preview['token']
+    diff=data(call(c,'read_note_migration_diff',{'token':preview['token'],'path':'memo.md','limit':4}))
+    assert diff['before']['text']=='RSA ' and diff['after']['next_offset']==4
+    assert call(c,'apply_note_migration',{'token':preview['token']},'one')['isError']
+    job=data(call(c,'apply_note_migration',{'token':preview['token']},'full'))['job']
+    for _ in range(100):
+        status=data(call(c,'get_note_migration_status',{'job':job}))
+        if status['state']!='running':break
+        time.sleep(.01)
+    assert status['state']=='done' and status['result']['commit']
+    assert data(call(c,'read_note',{'reference':'memo.md'}))['id']
