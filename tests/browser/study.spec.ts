@@ -1,4 +1,9 @@
 import { test, expect } from "@playwright/test";
+async function handInAndReview(page: any) {
+  await page.getByRole('button', {name:'交卷', exact:true}).click();
+  await page.getByRole('button', {name:'確認交卷', exact:true}).click();
+  await page.getByRole('button', {name:'查看全部已答題', exact:true}).click();
+}
 
 async function login(page: any, name = "student") {
   await page.goto("/study/");
@@ -8,9 +13,7 @@ async function login(page: any, name = "student") {
   await expect(
     page.getByRole("heading", { name: "今天，往前一點點。" }),
   ).toBeVisible();
-  // Optional vocabulary card follows the configured feature flag.
-  const vocabulary = await page.getByRole('link',{name:'英文生字',exact:true}).count();
-  await expect(page.locator(".subject-card")).toHaveCount(11 + vocabulary);
+  await expect(page.locator(".learning-tracks .subject-card").filter({hasText:"段考"})).toBeVisible();
 }
 test("desktop: login, drafts, automatic grading, history and concept navigation", async ({
   page,
@@ -23,7 +26,7 @@ test("desktop: login, drafts, automatic grading, history and concept navigation"
     path: "test-results/study-home-desktop.png",
     fullPage: true,
   });
-  await page.locator(".subject-card").filter({ hasText: "數學 A" }).click();
+  await page.goto("/study/#practice");
   await page.getByRole("button", { name: "開始練習", exact: true }).click();
   await expect(page.locator(".question-panel")).toBeVisible();
   await expect(page.locator(".question-instruction")).toBeVisible();
@@ -34,16 +37,18 @@ test("desktop: login, drafts, automatic grading, history and concept navigation"
     .filter({ has: page.locator("input[value]") })
     .count();
   await page.locator(".option").nth(3).click();
+  await page.getByText("筆記與把握度（選填）", {exact:true}).click();
   await page
     .getByPlaceholder("記下思路，或卡住的地方…")
     .fill("判斷象限再比較。");
-  await expect(page.locator(".save-status")).toContainText("已儲存");
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("study_draft:")).length)).toBeGreaterThan(0);
   await page.reload();
+  await page.getByText("筆記與把握度（選填）", {exact:true}).click();
   await expect(page.getByPlaceholder("記下思路，或卡住的地方…")).toHaveValue(
     "判斷象限再比較。",
   );
-  await expect(page.locator(".option input").nth(3)).toBeChecked();
-  await page.getByRole("button", { name: "提交答案", exact: true }).click();
+  await expect(page.locator(".option").nth(3)).toHaveAttribute("aria-checked", "true");
+  await handInAndReview(page);
   await expect(page.locator(".result-banner")).toContainText("答對");
   await page.screenshot({
     path: "test-results/study-question-desktop.png",
@@ -82,13 +87,13 @@ test("mobile: written self-assessment and text-only layout", async ({
     path: "test-results/study-home-mobile.png",
     fullPage: true,
   });
-  await page.locator(".subject-card").filter({ hasText: "數學 A" }).click();
+  await page.goto("/study/#practice");
   await page.getByRole("button", { name: "開始練習", exact: true }).click();
   await expect(page.locator(".question-nav button")).toHaveCount(10);
   await page.getByRole("button", { name: "前往第 5 題", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "你的答案" })).toBeVisible();
   await page.getByRole("textbox", { name: "你的答案" }).fill("2");
-  await page.getByRole("button", { name: "提交答案", exact: true }).click();
+  await handInAndReview(page);
   await expect(page.locator(".result-banner")).toContainText("待自評");
   await page.getByRole("button", { name: "部分正確", exact: true }).click();
   await expect(page.locator(".result-banner")).toContainText("部分正確");
@@ -103,7 +108,7 @@ test("mobile: written self-assessment and text-only layout", async ({
   });
   await expect(page.locator(".question-image")).toHaveCount(0);
   await page.getByRole("link", { name: "學習分析", exact: true }).click();
-  await expect(page.locator(".concept-row")).toContainText("部分 1");
+  await expect(page.locator(".concept-row").filter({ hasText: "部分 1" })).toBeVisible();
   await page.screenshot({
     path: "test-results/study-analysis-mobile.png",
     fullPage: true,
@@ -114,23 +119,25 @@ test("offline draft survives reload, and incomplete multi-select is wrong", asyn
   context,
 }) => {
   await login(page, "offline-student");
-  await page.locator(".subject-card").filter({ hasText: "數學 A" }).click();
+  await page.goto("/study/#practice");
   await page.getByRole("button", { name: "開始練習", exact: true }).click();
   await page.getByRole("button", { name: "前往第 3 題", exact: true }).click();
   await expect(page.locator(".question-instruction")).toBeVisible();
   await context.setOffline(true);
   await page.locator(".option").first().click();
+  await page.getByText("筆記與把握度（選填）", {exact:true}).click();
   await page.getByPlaceholder("記下思路，或卡住的地方…").fill("離線筆記");
-  await expect(page.locator(".save-status")).toContainText("尚未同步");
+  await expect(page.getByRole("alert")).toContainText("尚未同步");
   await context.setOffline(false);
-  await expect(page.locator(".save-status")).toContainText("已儲存");
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("study_draft:")).length)).toBeGreaterThan(0);
   await page.reload();
   // Resume selects first unanswered; return explicitly to the draft question.
   await page.getByRole("button", { name: "前往第 3 題", exact: true }).click();
+  await page.getByText("筆記與把握度（選填）", {exact:true}).click();
   await expect(page.getByPlaceholder("記下思路，或卡住的地方…")).toHaveValue(
     "離線筆記",
   );
-  await page.getByRole("button", { name: "提交答案", exact: true }).click();
+  await handInAndReview(page);
   await expect(page.locator(".result-banner")).toContainText("答錯");
 });
 
@@ -144,7 +151,7 @@ test("APCS exercises are answered and graded entirely inside Study", async ({ pa
   await expect(page.locator(".question-panel a[target='_blank']")).toHaveCount(0);
   await expect(page.locator(".option")).toHaveCount(4);
   await page.locator(".option").first().click();
-  await page.getByRole("button", { name: "提交答案", exact: true }).click();
+  await handInAndReview(page);
   await expect(page.locator(".result-banner")).toBeVisible();
   await expect(page.getByText("參考答案", { exact: true })).toBeVisible();
 });
@@ -274,4 +281,51 @@ test('MCP setup and private summaries on desktop and mobile', async ({page})=>{
  await expect(page.getByRole('heading',{name:'AI 連接與學習摘要'})).toBeVisible();
  await page.screenshot({path:'test-results/study-mcp-mobile.png',fullPage:true});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+});
+
+test('guest login: can log in as guest, access home, and see guest mode in header', async ({page}) => {
+  await page.goto('/study/');
+  await expect(page.getByRole('button', { name: '以訪客身分體驗' })).toBeVisible();
+  await page.getByRole('button', { name: '以訪客身分體驗' }).click();
+  await expect(
+    page.getByRole('heading', { name: '今天，往前一點點。' }),
+  ).toBeVisible();
+  await expect(page.locator('.term-tag')).toContainText('訪客模式');
+  await expect(page.locator('.term-tag')).toContainText('訪客');
+});
+
+test('question feedback: open modal during practice, submit feedback, see confirmation and history', async ({page}) => {
+  await login(page, 'feedback-student');
+  await page.goto("/study/#practice");
+  await page.getByRole('button', { name: '開始練習', exact: true }).click();
+  await expect(page.locator('.question-panel')).toBeVisible();
+
+  // Verify feedback trigger button is present in question tags
+  const feedbackBtn = page.getByRole('button', { name: '問題回報' });
+  await expect(feedbackBtn).toBeVisible();
+  await feedbackBtn.click();
+
+  // Verify feedback modal dialog opens
+  const modal = page.getByRole('dialog', { name: '題目問題回饋' });
+  await expect(modal).toBeVisible();
+  await expect(modal.getByRole('heading', { name: '題目問題回饋' })).toBeVisible();
+
+  // Select category: '選項有誤'
+  await modal.getByRole('button', { name: /選項有誤/ }).click();
+
+  // Fill content
+  await modal.getByLabel('詳細說明').fill('選項 A 與 B 文字重複，請協助核對。');
+
+  // Submit feedback
+  await modal.getByRole('button', { name: '送出回饋' }).click();
+
+  // Verify success confirmation card
+  await expect(modal.getByRole('heading', { name: '感謝你的回饋！' })).toBeVisible();
+
+  // Return to answering
+  await modal.getByRole('button', { name: '返回答題' }).click();
+  await expect(modal).not.toBeVisible();
+
+  // Ensure question panel is still functional and answering can continue
+  await expect(page.locator('.question-panel')).toBeVisible();
 });

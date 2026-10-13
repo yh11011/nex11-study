@@ -22,7 +22,7 @@ ANSWER_MARKERS = ("參考答案", "試題答案", "試題詳解", "簡答對照�
 GENERIC_PROMPTS = ("請依原題作答", "請依下方原卷作答", "來源逐題文字不完整", "來源文字不完整")
 CONTEXT_CUES = ("依據甲文", "依據乙文", "根據上文", "依據上文", "根據本文", "根據文章", "由上文", "上述文章")
 ANSWER_SNIPPET = re.compile(
-    r"^\s*(?:第\s*)?\d{1,3}\s*[.．、]\s*(?:答案\s*[:：]?\s*)?[（(]?[A-E1-5][）)]?\s*[。．，,；;：:]",
+    r"^\s*(?:第\s*)?\d{1,3}\s*[.．、]\s*(?:答案\s*[:：]?\s*)?(?:[（(]?[A-E1-5][）)]?\s*)+[。．，,；;：:]",
     re.I,
 )
 
@@ -54,6 +54,8 @@ def audit_question(q: dict) -> list[str]:
     correct = [str(value) for value in q.get("correct") or []]
     grading = q.get("grading") or ("auto" if kind in ("single", "multiple") and correct else "self")
     labels = option_labels(body)
+    if options and all(value in "12345" and len(value) == 1 for value in options):
+        labels = set(re.findall(r"[（(]\s*([1-5])\s*[）)]", body))
 
     if len(dense) < 12:
         problems.append("題幹過短或為空")
@@ -70,8 +72,22 @@ def audit_question(q: dict) -> list[str]:
     if any("\ue000" <= char <= "\uf8ff" for char in body):
         problems.append("題幹仍含 PDF 私用字元，瀏覽器無法可靠顯示")
 
-    if kind in ("single", "multiple"):
-        if len(options) < 2:
+    # Structured stem checks if present
+    if "stem" in q:
+        stem = str(q.get("stem") or "").strip()
+        if not stem:
+            problems.append("題幹為空")
+        elif len(stem) < 5 and not any(tag in stem for tag in ("如圖", "如右圖", "附圖")):
+            problems.append("題幹過短（不足5字）")
+        elif re.fullmatch(r"[\d０-９A-Ja-j.．、,，:：;；()（）\[\]\-–—/\s]+", stem):
+            problems.append("題幹僅有題號或標點符號")
+        if any(marker in stem for marker in ANSWER_MARKERS):
+            problems.append("題幹混入答案／詳解標記")
+        if ANSWER_SNIPPET.search(stem):
+            problems.append("題幹疑似只有答案選項與解析，不是原始問題")
+
+    if kind in ("single", "multiple") or q.get("question_type") in ("單選題", "多選題", "選擇題"):
+        if len(options) < 2 and not ("option_a" in q and q.get("option_a") and q.get("option_b")):
             problems.append("選擇題沒有足夠選項")
         # Most imported papers use A-E / 1-5 labels in the body.  Some
         # native questions (notably APCS) instead store the complete option
@@ -91,6 +107,22 @@ def audit_question(q: dict) -> list[str]:
                 problems.append("correct 不在 options 中")
         elif grading != "record":
             problems.append(f"選擇題 grading={grading!r} 無法正確處理")
+
+        # Structured options completeness check
+        if "option_a" in q or "option_b" in q:
+            opt_a = str(q.get("option_a") or "").strip()
+            opt_b = str(q.get("option_b") or "").strip()
+            if not opt_a or not opt_b:
+                problems.append("選擇題缺少選項 A 或 B")
+            if len(options) >= 4:
+                opt_c = str(q.get("option_c") or "").strip()
+                opt_d = str(q.get("option_d") or "").strip()
+                if not opt_c or not opt_d:
+                    problems.append("選擇題缺少選項 C 或 D")
+            if len(options) == 5:
+                opt_e = str(q.get("option_e") or "").strip()
+                if not opt_e:
+                    problems.append("選擇題缺少選項 E")
     elif kind == "written":
         if options:
             problems.append("非選題卻帶有選項，可能分類錯誤")

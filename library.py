@@ -52,7 +52,9 @@ def install(app,db,user,root):
     def me(uid=Depends(user),authorization:str=Header(default='')):
         with db() as c:r=c.execute('SELECT role FROM study_roles WHERE user_id=?',(uid,)).fetchone()
         claims=jwt.get_unverified_claims(authorization[7:]) # user dependency already verified this token
-        return {'id':uid,'role':r['role'] if r else 'student','username':claims.get('username') or claims.get('display_name') or uid}
+        role=r['role'] if r else claims.get('role', 'guest' if uid.startswith('guest_') else 'student')
+        username=claims.get('username') or claims.get('display_name') or ('訪客' if uid.startswith('guest_') else uid)
+        return {'id':uid,'role':role,'username':username}
     @app.get('/study/api/library')
     def listing(track:Literal['gsat','ctf']='gsat',uid=Depends(user)):
         return [safe(i,uid) for i in all_items() if i['track']==track and allowed(i,uid)]

@@ -181,15 +181,22 @@ def test_import_repeat_and_version_history(client,tmp_path,monkeypatch):
     path=tmp_path/'catalog.json';path.write_text(json.dumps(cat));monkeypatch.setattr(app,'CATALOG_PATH',path);app.import_catalog()
     old=client.get('/study/api/history',headers=auth()).json()[0]
     assert old['question']['body']==q['body'] and old['id']==a['id']
-    new=next(x for x in client.get('/study/api/questions',headers=auth()).json() if x['source_id']==q['source_id'])
-    assert new['id']!=q['id'] and new['body'].endswith('修訂題幹測試')
+    visible = client.get('/study/api/questions',headers=auth()).json()
+    if item.get('quality_review'):
+        assert not any(x['source_id'] == q['source_id'] for x in visible)
+        with app.db() as d:
+            row = d.execute('SELECT status FROM question_versions WHERE source_id=? AND active=1', (q['source_id'],)).fetchone()
+        assert row['status'] == 'disputed'
+    else:
+        new=next(x for x in visible if x['source_id']==q['source_id'])
+        assert new['id']!=q['id'] and new['body'].endswith('修訂題幹測試')
 
 
 def test_catalog_complete_and_media_exists(client):
     catalog=json.loads(client.app_module.CATALOG_PATH.read_text())
     assert len(catalog['papers'])==25
     assert len({q['source_id'] for q in catalog['questions']})==len(catalog['questions'])
-    assert len(catalog['questions'])==838
+    assert len({q.get('original_source_id', q['source_id']) for q in catalog['questions']})==838
     assert {q['subject'] for q in catalog['questions']} == {'國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','公民','APCS'}
     for q in catalog['questions']:
         assert q['answer'] and q['concept'] and q['body']
@@ -224,8 +231,12 @@ def test_all_subject_written_answer_page_is_protected_then_revealed(client):
     attempt=client.post(f"/study/api/sessions/{created['id']}/attempts/{question['id']}",headers=headers,json={
         'submission_id':'all-subject-written-1','answer':'紙筆作答完成','note':'','confidence':'sure','elapsed':12
     }).json()
-    assert attempt['method']=='self' and attempt['reference_images']
-    assert client.get(f"/study/api/media/{question['id']}/answer/0",headers=headers).status_code==200
+    assert attempt['method']=='self' and attempt['reference']
+    expected = 200 if attempt['reference_images'] else 404
+    assert client.get(f"/study/api/media/{question['id']}/answer/0",headers=headers).status_code==expected
+    assert 'answer' not in question and 'explanation' not in question
+    if question.get('content_origin'):
+        assert attempt['reference_images'] == []
 
 def test_login_forwards_to_existing_nex_auth(client,monkeypatch):
     class Reply:
@@ -238,3 +249,115 @@ def test_login_forwards_to_existing_nex_auth(client,monkeypatch):
     assert r.status_code==200 and r.json()['user']['username']=='nex-user'
     assert calls[0][0]==client.app_module.AUTH_URL+'/login'
     assert calls[0][1]['json']['username_or_email']=='nex-user'
+
+
+def test_guest_login_flow(client):
+    r1=client.post('/study/api/guest-login')
+    assert r1.status_code==200
+    b1=r1.json()
+    assert 'access_token' in b1 and b1['token_type']=='bearer'
+    assert b1['user']['role']=='guest'
+    assert b1['user']['username']=='訪客'
+    assert b1['user']['id'].startswith('guest_')
+
+    token=b1['access_token']
+    guest_headers={'Authorization':f'Bearer {token}'}
+
+    # Verify guest token works on protected endpoints
+    me=client.get('/study/api/me',headers=guest_headers).json()
+    assert me['role']=='guest'
+    assert me['username']=='訪客'
+    assert me['id']==b1['user']['id']
+
+    access=client.get('/study/api/access',headers=guest_headers).json()
+    assert access['authenticated'] is True
+
+    cat=client.get('/study/api/catalog',headers=guest_headers)
+    assert cat.status_code==200
+
+    # Start a practice session as guest
+    s_res=client.post('/study/api/sessions',headers=guest_headers,json={'subject':'數學 A','count':5})
+    assert s_res.status_code==200
+    sid=s_res.json()['id']
+    session=client.get(f'/study/api/sessions/{sid}',headers=guest_headers).json()
+    qid=session['questions'][0]['id']
+
+    # Submit an answer as guest
+    correct=private(client,qid)['correct']
+    att_res=client.post(f"/study/api/sessions/{session['id']}/attempts/{qid}",headers=guest_headers,json={
+        'submission_id':'guest-sub-1',
+        'answer':correct,
+        'note':'guest test note',
+        'confidence':'sure',
+        'elapsed':5
+    })
+    assert att_res.status_code==200
+    attempt=att_res.json()
+    assert attempt['result']=='correct'
+
+    # Check history and analytics for guest
+    history=client.get('/study/api/history',headers=guest_headers).json()
+    assert len(history)==1 and history[0]['id']==attempt['id']
+
+    analytics=client.get('/study/api/analytics',headers=guest_headers).json()
+    assert analytics['unique']==1 and analytics['correct']==1
+
+    # Alternative endpoint alias
+    r2=client.post('/study/api/login/guest')
+    assert r2.status_code==200
+    assert 'access_token' in r2.json()
+
+
+def test_question_feedback_flow(client):
+    s=start(client); qid=s['questions'][0]['id']
+    # Unauthenticated
+    assert client.post(f'/study/api/questions/{qid}/feedback',json={'content':'題幹有錯'}).status_code==401
+    assert client.get(f'/study/api/questions/{qid}/feedback').status_code==401
+
+    # Non-existent question
+    assert client.post('/study/api/questions/not-exist-999/feedback',headers=auth(),json={'content':'題目不存在'}).status_code==404
+
+    # Empty content
+    assert client.post(f'/study/api/questions/{qid}/feedback',headers=auth(),json={'content':'   '}).status_code==422
+    # Invalid category
+    assert client.post(f'/study/api/questions/{qid}/feedback',headers=auth(),json={'content':'測試','category':'invalid_cat'}).status_code==422
+
+    # Successful submission with session_id
+    r=client.post(f'/study/api/questions/{qid}/feedback',headers=auth(),json={
+        'content':'題目第二行公式符號有誤',
+        'category':'question_error',
+        'session_id':s['id']
+    })
+    assert r.status_code==200,r.text
+    fb=r.json()
+    assert fb['content']=='題目第二行公式符號有誤'
+    assert fb['category']=='question_error'
+    assert fb['session_id']==s['id']
+    assert fb['status']=='open'
+
+    # Retrieve feedback for this question
+    r_list=client.get(f'/study/api/questions/{qid}/feedback',headers=auth())
+    assert r_list.status_code==200
+    feedbacks=r_list.json()
+    assert len(feedbacks)==1 and feedbacks[0]['id']==fb['id']
+
+    # User isolation: another user does not see this user's feedback
+    r_other=client.get(f'/study/api/questions/{qid}/feedback',headers=auth('1002'))
+    assert r_other.status_code==200
+    assert len(r_other.json())==0
+
+    # Guest user can also submit feedback
+    guest_login=client.post('/study/api/guest-login').json()
+    guest_auth={'Authorization':'Bearer '+guest_login['access_token']}
+    g_res=client.post(f'/study/api/questions/{qid}/feedback',headers=guest_auth,json={
+        'content':'訪客回饋：答案可能有多個',
+        'category':'answer_error'
+    })
+    assert g_res.status_code==200
+    g_fb=g_res.json()
+    assert g_fb['content']=='訪客回饋：答案可能有多個'
+    assert g_fb['user_id'].startswith('guest_')
+
+    # Guest retrieval
+    g_list=client.get(f'/study/api/questions/{qid}/feedback',headers=guest_auth).json()
+    assert len(g_list)==1 and g_list[0]['id']==g_fb['id']

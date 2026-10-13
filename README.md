@@ -143,3 +143,11 @@ SQLite database.  It stops on the first failure.  A successful final report has
 Existing attempts, drafts, and sessions are preserved: old question versions
 are deactivated rather than deleted, while new sessions select only active
 `ready` rows.
+
+### 題目校對與純文字改編
+
+逐題校對紀錄放在忽略的 `data/private/question-reviews.json`，包含原始來源 SHA、題幹核對及答案推導。`python -m scripts.apply_question_reviews` 可從不可變的 catalog 快照編譯候選題庫，輸出每題 verified／adapted／pending 的私人報告。結構檢查通過不代表內容與答案已核對。
+
+改編題使用獨立 source_id 並記錄 original_source_id；原版保留為待修訂題，舊練習與作答不刪除。校對後更動題幹、選項、答案或來源會使內容指紋失效，匯入時停用至重新核對。重建流程存在私人校對檔時會套用修正；來源 SHA 變動會中止套用，避免沿用過期答案。
+
+候選題庫可用 `STUDY_CATALOG=/absolute/path/catalog.candidate.json` 搭配隔離 `STUDY_DB` 驗證；候選前端用 `npm run build -- --outDir /tmp/study-candidate-dist --emptyOutDir` 建置，瀏覽器測試以 `STUDY_DIST=/tmp/study-candidate-dist npm run test:e2e` 指定，避免驗證過程替換正式 dist。

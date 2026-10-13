@@ -27,13 +27,17 @@ import {
   Landmark,
   Scale,
   Code2,
+  Flag,
+  Send,
 } from "lucide-react";
-import katex from "katex";
+import { MathText } from "./MathText";
 import "katex/dist/katex.min.css";
 import "./style.css";
 import { Library } from "./Library";
 const Notes = React.lazy(() => import("./Notes").then(m => ({default:m.Notes})));
 import { Mcp } from "./Mcp";
+import { useSessionWork, hasAnswer } from "./sessionWork";
+import { parseQuestion } from "./presentation";
 
 type Question = {
   id: string;
@@ -49,6 +53,17 @@ type Question = {
   images: string[];
   page: number;
   source: string;
+  question_type?: string;
+  stem?: string;
+  option_a?: string | null;
+  option_b?: string | null;
+  option_c?: string | null;
+  option_d?: string | null;
+  option_e?: string | null;
+  difficulty?: string;
+  explanation?: string;
+  content_origin?: "original" | "adapted" | "authored";
+  source_summary?: string;
 };
 type Work = {
   answer: string | string[];
@@ -69,11 +84,14 @@ type Attempt = {
   result: string;
   reference: string;
   reference_images: string[];
+  explanation?: string;
+  difficulty?: string;
   created: number;
   elapsed: number;
   reason: string;
 };
 type Session = {
+  completed: boolean;
   id: string;
   cursor?: string;
   questions: Question[];
@@ -82,6 +100,7 @@ type Session = {
   filters: { subject: string };
 };
 type Summary = {
+  completed?: boolean;
   id: string;
   questions: string[];
   filters: { subject: string };
@@ -178,23 +197,7 @@ function yearLabel(year: number, subject?: string) {
 function navigate(path: string) {
   location.hash = path;
 }
-function math(text: string) {
-  return text.split(/(\$[^$]+\$)/g).map((s, i) =>
-    s.startsWith("$") ? (
-      <span
-        key={i}
-        dangerouslySetInnerHTML={{
-          __html: katex.renderToString(s.slice(1, -1), {
-            throwOnError: false,
-            trust: false,
-          }),
-        }}
-      />
-    ) : (
-      <React.Fragment key={i}>{s}</React.Fragment>
-    ),
-  );
-}
+function math(text: string) { return <MathText text={text} />; }
 function formatAnswer(a: string | string[]) {
   return Array.isArray(a) ? a.join("、") : a;
 }
@@ -231,9 +234,9 @@ function App() {
       if (r.status === 401) {
         setExpired(true);
       }
-      throw new Error(
+      throw Object.assign(new Error(
         typeof body.detail === "string" ? body.detail : "請確認輸入內容",
-      );
+      ), {status: r.status});
     }
     return body;
   };
@@ -304,7 +307,7 @@ function App() {
             ["review", "錯題複習", RotateCcw],
             ["analytics", "學習分析", ChartNoAxesCombined],
             ["history", "作答紀錄", History],
-          ].filter(([p]) => p !== "gsat" || access?.gsat).map(([p, l, I]) => {
+          ].filter(([p]) => (p !== "gsat" || access?.gsat) && (p !== "notes" || account?.role !== "guest")).map(([p, l, I]) => {
             const Icon = I as typeof House;
             return (
               <a
@@ -361,7 +364,7 @@ function App() {
                 )[active] || "Study"}
           </span>
           <span className="term-tag">
-            {account ? `${account.username} · ${account.role === "admin" ? "管理員" : "nex11 帳號"}` : "nex11 帳號"}
+            {account ? `${account.username} · ${account.role === "admin" ? "管理員" : (account.role === "guest" ? "訪客模式" : "nex11 帳號")}` : "nex11 帳號"}
             {token ? <button onClick={logout}>登出／切換帳號</button> : <a href="#login">登入</a>}
           </span>
         </header>
@@ -449,6 +452,23 @@ function Login({
       setBusy(false);
     }
   }
+  async function guestLogin() {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await fetch("/study/api/guest-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      const b = await r.json();
+      if (!r.ok) throw new Error(b.detail || "訪客登入失敗");
+      onLogin(b.access_token);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <section className={compact ? "login compact" : "login"}>
       {!compact && (
@@ -495,7 +515,18 @@ function Login({
         <button className="primary" disabled={busy}>
           {busy ? "登入中…" : "進入 Study"} <ArrowRight size={17} />
         </button>
-        <small>沿用你的 nex11 帳號，作答紀錄僅自己可見。</small>
+        <div className="login-divider">
+          <span>或</span>
+        </div>
+        <button
+          type="button"
+          className="guest-login-btn"
+          disabled={busy}
+          onClick={guestLogin}
+        >
+          {busy ? "連線中…" : "以訪客身分體驗"} <ArrowRight size={17} />
+        </button>
+        <small>訪客模式可直接體驗題庫練習與答題分析，無需註冊帳號。</small>
       </form>
     </section>
   );
@@ -511,7 +542,7 @@ function Home({
   sessions: Summary[];
   showGsat:boolean;
 }) {
-  const unfinished = sessions.find((s) => s.submitted < s.questions.length);
+  const unfinished = sessions.find((s) => !s.completed && s.submitted < s.questions.length);
   return (
     <>
       <div className="page-heading">
@@ -533,7 +564,7 @@ function Home({
           </h2>
           <p>
             {unfinished
-              ? `${unfinished.filters.subject} · 已完成 ${unfinished.submitted} / ${unfinished.questions.length} 題，草稿已為你保留。`
+              ? `${unfinished.filters.subject} · 已完成 ${unfinished.submitted} / ${unfinished.questions.length} 題，可繼續上次的練習。`
               : "九科題庫都準備好了。每次 10 題，逐步找到你的學習節奏。"}
           </p>
           <button
@@ -706,7 +737,7 @@ function Practice({
       <p className="lead">
         {mode === "review"
           ? "從最近仍答錯、部分正確或不確定的題目開始。"
-          : "高二上一段，依自己的進度選擇。每題提交後就能查看結果。"}
+          : "依自己的進度選擇；作答時可自由切題，整組交卷後集中檢討。"}
       </p>
       <section className="panel practice-panel">
         <h2>安排一組練習</h2>
@@ -804,210 +835,188 @@ function Practice({
   );
 }
 type Api = (path: string, init?: RequestInit) => Promise<any>;
-function SessionPage({
-  sid,
-  token,
-  uid,
-  api,
-  updated,
-}: {
-  sid: string;
-  token: string;
-  uid: string;
-  api: Api;
-  updated: () => void;
+function SessionPage({sid, token, uid, api, updated}: {
+  sid: string; token: string; uid: string; api: Api; updated: () => void;
 }) {
-  const [session, setSession] = useState<Session | null>(null),
-    [index, setIndex] = useState(0),
-    [error, setError] = useState(""),
-    [summary, setSummary] = useState(false);
-  const load = () =>
-    api("/sessions/" + sid)
-      .then((s: Session) => {
-        setSession(s);
-        setIndex((i) => Math.min(i, s.questions.length - 1));
-        setError("");
-      })
-      .catch((e) => setError(e.message));
+  const [session, setSession] = useState<Session | null>(null);
+  const [index, setIndex] = useState(0);
+  const [error, setError] = useState('');
+  const [view, setView] = useState<'work' | 'summary' | 'review'>('work');
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [reviewIds, setReviewIds] = useState<string[]>([]);
+  const [reviewAll, setReviewAll] = useState(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewError, setReviewError] = useState(false);
+  const [retry, setRetry] = useState(false);
+  const submitting = useRef(false);
+  const pending = useRef<{submission_id: string; answers: Record<string, Work>} | null>(null);
+  const pendingKey = `study_submission:${uid}:${sid}`;
+  const drafts = useSessionWork(uid, sid, api);
+  const completed = !!session && (session.completed || session.attempts.length === session.questions.length);
+  const load = async () => {
+    try {
+      const s: Session = await api('/sessions/' + sid);
+      setSession(s);
+      drafts.initialize(s);
+      const done = s.completed || s.attempts.length === s.questions.length;
+      if (done) {
+        drafts.clear(s);
+        localStorage.removeItem(pendingKey);
+        const target = decodeURIComponent(location.hash.split('/')[2] || '');
+        const ids = s.questions.filter(q => s.attempts.some(a => a.question_id === q.id)).map(q => q.id);
+        if (target && ids.includes(target)) {
+          setReviewIds(ids); setReviewAll(true); setIndex(ids.indexOf(target)); setView('review');
+        } else setView('summary');
+      } else {
+        try { pending.current = JSON.parse(localStorage.getItem(pendingKey) || 'null'); } catch {}
+        if (pending.current) { setRetry(true); setConfirm(true); }
+        const target = decodeURIComponent(location.hash.split('/')[2] || s.cursor || '');
+        const i = target ? s.questions.findIndex(q => q.id === target)
+          : s.questions.findIndex(q => !s.attempts.some(a => a.question_id === q.id));
+        setIndex(Math.max(0, i));
+      }
+      setError('');
+    } catch (e) { setError((e as Error).message); }
+  };
+  useEffect(() => { void load(); }, [sid, token]);
   useEffect(() => {
-    api("/sessions/" + sid)
-      .then((s: Session) => {
-        setSession(s);
-        const target = decodeURIComponent(
-          location.hash.split("/")[2] || s.cursor || "",
-        );
-        let i = target
-          ? s.questions.findIndex((q) => q.id === target)
-          : s.questions.findIndex(
-              (q) => !s.attempts.some((a) => a.question_id === q.id),
-            );
-        setIndex(i >= 0 && i < s.questions.length ? i : 0);
-      })
-      .catch((e) => setError(e.message));
-  }, [sid, token]);
-  useEffect(() => {
-    if (session)
-      api("/sessions/" + sid + "/position", {
-        method: "PUT",
-        body: JSON.stringify({ question_id: session.questions[index].id }),
-      }).catch(() => {});
-  }, [session?.id, index]);
-  if (error)
-    return (
-      <div className="notice error">
-        {error}
-        <button onClick={load}>重新載入</button>
-      </div>
-    );
-  if (!session) return <div className="loading">正在準備你的練習…</div>;
-  const current = session.questions[index],
-    attempt = session.attempts.find((a) => a.question_id === current.id);
+    if (session && view === 'work') void api(`/sessions/${sid}/position`, {
+      method: 'PUT', body: JSON.stringify({question_id: session.questions[index].id}),
+    }).catch(() => {});
+  }, [session?.id, index, view]);
   const onAttempt = (a: Attempt) => {
-    setSession((s) =>
-      s
-        ? {
-            ...s,
-            attempts: [
-              ...s.attempts.filter(
-                (x) => x.id !== a.id && x.question_id !== a.question_id,
-              ),
-              a,
-            ],
-          }
-        : s,
-    );
+    setSession(s => s ? {...s, attempts: [...s.attempts.filter(x => x.id !== a.id), a]} : s);
     updated();
   };
-  if (summary) {
-    const autos = session.attempts.filter((a) => a.method === "auto");
-    return (
-      <section className="panel summary">
-        <span className="summary-icon">
-          <CheckCircle2 size={38} />
-        </span>
-        <div className="eyebrow">A LITTLE FURTHER THAN BEFORE</div>
-        <h1>這一組，練習完成。</h1>
-        <p>
-          已提交 {session.attempts.length} / {session.questions.length}{" "}
-          題。還沒做的題目可以下次繼續。
-        </p>
-        <div className="summary-stats">
-          <div>
-            <strong>
-              {autos.filter((a) => a.result === "correct").length} /{" "}
-              {autos.length}
-            </strong>
-            <span>自動判分答對</span>
-          </div>
-          <div>
-            <strong>
-              {
-                session.attempts.filter(
-                  (a) => a.method === "self" && a.result !== "pending",
-                ).length
-              }
-            </strong>
-            <span>已自評題目</span>
-          </div>
-          <div>
-            <strong>
-              {session.attempts.filter((a) => a.result === "pending").length}
-            </strong>
-            <span>待自評</span>
-          </div>
-        </div>
-        <div className="actions">
-          <button className="primary" onClick={() => navigate("analytics")}>
-            查看學習分析 <ArrowRight size={16} />
-          </button>
-          <button className="secondary" onClick={() => setSummary(false)}>
-            回到這組題目
-          </button>
-        </div>
-      </section>
-    );
-  }
-  return (
-    <>
-      <div className="session-title">
-        <div>
-          <span className="eyebrow">PRACTICE, AT YOUR PACE</span>
-          <h1>{session.filters.subject}練習</h1>
-        </div>
-        <button className="secondary" onClick={() => setSummary(true)}>
-          查看本次成果
-        </button>
-      </div>
-      <div className="progress-meta">
-        <span>
-          第 {index + 1} / {session.questions.length} 題
-        </span>
-        <span>{session.attempts.length} 題已提交</span>
-      </div>
-      <div className="progress-track">
-        <span
-          style={{
-            width: `${(session.attempts.length / session.questions.length) * 100}%`,
-          }}
-        />
-      </div>
-      <div className="question-nav">
-        {session.questions.map((q, i) => (
-          <button
-            title={`第 ${i + 1} 題`}
-            aria-label={`前往第 ${i + 1} 題`}
-            key={q.id}
-            className={
-              (index === i ? "current " : "") +
-              (session.attempts.some((a) => a.question_id === q.id)
-                ? "done"
-                : "")
-            }
-            onClick={() => setIndex(i)}
-          >
-            {i + 1}
-          </button>
-        ))}
-      </div>
-      <QuestionWork
-        key={current.id + token}
-        q={current}
-        sid={sid}
-        uid={uid}
-        token={token}
-        api={api}
-        draft={session.drafts[current.id]}
-        attempt={attempt}
-        onAttempt={onAttempt}
-      />
-      <div className="question-bottom">
-        <button
-          className="secondary"
-          disabled={index === 0}
-          onClick={() => setIndex((i) => i - 1)}
-        >
-          <ArrowLeft size={16} />
-          上一題
-        </button>
-        <span>{attempt ? "這次作答已保存" : "未作答不計為錯題"}</span>
-        <button
-          className="secondary"
-          onClick={() =>
-            index + 1 < session.questions.length
-              ? setIndex((i) => i + 1)
-              : setSummary(true)
+  const move = (delta: number) => {
+    if (busy || confirm || retry || reviewBusy || reviewError) return;
+    const length = view === 'review' ? reviewIds.length : session?.questions.length || 0;
+    setIndex(i => Math.max(0, Math.min(length - 1, i + delta)));
+  };
+  const startReview = (all = false) => {
+    if (!session) return;
+    const ids = session.questions.filter(q => session.attempts.some(a => a.question_id === q.id && (all || a.result !== 'correct'))).map(q => q.id);
+    setReviewAll(all); setReviewIds(ids); setIndex(0); setView('review');
+    setReviewError(false); setReviewBusy(false);
+  };
+  const handIn = async () => {
+    if (!session || submitting.current) return;
+    submitting.current = true; setBusy(true); setError('');
+    try {
+      const works = await drafts.freeze();
+      if (!pending.current) {
+        const answers = Object.fromEntries(Object.entries(works).filter(([, w]) => hasAnswer(w)));
+        const snapshot = {submission_id: crypto.randomUUID(), answers};
+        // Persist before sending, so a lost response can be safely retried after reload.
+        localStorage.setItem(pendingKey, JSON.stringify(snapshot));
+        pending.current = snapshot;
+      }
+      const result = await api(`/sessions/${sid}/submit`, {method: 'POST', body: JSON.stringify(pending.current)});
+      setSession({...session, completed: true, attempts: result.attempts});
+      drafts.clear(session);
+      try { localStorage.removeItem(pendingKey); } catch {}
+      pending.current = null; setRetry(false); setConfirm(false); setView('summary'); updated();
+    } catch (e) {
+      setError((e as Error).message);
+      if ((e as Error & {status?: number}).status === 409) {
+        try {
+          const latest: Session = await api('/sessions/' + sid);
+          if (latest.completed) {
+            setSession(latest); drafts.clear(latest);
+            localStorage.removeItem(pendingKey); pending.current = null;
+            setRetry(false); setConfirm(false); setView('summary'); updated();
+            return;
           }
-        >
-          {index + 1 < session.questions.length
-            ? attempt
-              ? "下一題"
-              : "稍後再做"
-            : "查看成果"}
-          <ArrowRight size={16} />
-        </button>
+          setSession(latest); drafts.initialize(latest);
+          pending.current = null; localStorage.removeItem(pendingKey);
+        } catch { /* Keep the same snapshot when reconciliation is unavailable. */ }
+      }
+      if ([413, 422].includes((e as Error & {status?: number}).status || 0)) {
+        pending.current = null;
+        try { localStorage.removeItem(pendingKey); } catch {}
+      }
+      setRetry(!!pending.current);
+      if (!pending.current) drafts.resume();
+    } finally { submitting.current = false; setBusy(false); }
+  };
+  useEffect(() => {
+    if (!confirm) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const dialog = document.querySelector<HTMLElement>('.batch-dialog');
+    dialog?.focus();
+    const handle = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy && !retry) setConfirm(false);
+      if (event.key !== 'Tab') return;
+      const items = dialog?.querySelectorAll<HTMLElement>('button:not(:disabled), [tabindex="0"]');
+      if (!items?.length) { event.preventDefault(); return; }
+      const first = items[0], last = items[items.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || document.activeElement === dialog)) { event.preventDefault(); first.focus(); }
+    };
+    window.addEventListener('keydown', handle);
+    return () => { window.removeEventListener('keydown', handle); previous?.focus(); };
+  }, [confirm, busy, retry]);
+  if (!session) return error ? <div role="alert">{error}<button onClick={() => void load()}>重新載入</button></div> : <div className="loading">正在準備你的練習…</div>;
+  const answered = session.questions.filter(q => session.attempts.some(a => a.question_id === q.id) || hasAnswer(drafts.works[q.id])).length;
+  const missing = session.questions.filter(q => !session.attempts.some(a => a.question_id === q.id) && !hasAnswer(drafts.works[q.id]));
+  if (view === 'summary') {
+    const autos = session.attempts.filter(a => a.method === 'auto');
+    const unanswered = session.questions.filter(q => !session.attempts.some(a => a.question_id === q.id));
+    return <section className="panel summary">
+      <span className="summary-icon"><CheckCircle2 size={38} /></span>
+      <h1>這一組，練習完成。</h1>
+      <p>已作答 {session.attempts.length} / {session.questions.length} 題。交卷後答案已保存並鎖定。</p>
+      <div className="summary-stats">
+        <div><strong>{autos.filter(a => a.result === 'correct').length} / {autos.length}</strong><span>自動判分答對</span></div>
+        <div><strong>{session.attempts.filter(a => a.method === 'self' && a.result !== 'pending').length}</strong><span>已自評題目</span></div>
+        <div><strong>{session.attempts.filter(a => a.result === 'pending').length}</strong><span>待自評</span></div>
       </div>
-    </>
-  );
+      {!!unanswered.length && <p>未作答（不計錯）：{unanswered.map(q => `第 ${session.questions.indexOf(q) + 1} 題`).join('、')}</p>}
+      <div className="actions">
+        <button className="primary" onClick={() => startReview()}>開始檢討 <ArrowRight size={16} /></button>
+        <button className="secondary" onClick={() => startReview(true)}>查看全部已答題</button>
+        <button className="secondary" onClick={() => navigate('analytics')}>查看學習分析</button>
+        <button className="secondary" onClick={() => navigate('practice/' + session.filters.subject)}>再練一組</button>
+      </div>
+    </section>;
+  }
+  const current = view === 'review' ? session.questions.find(q => q.id === reviewIds[index]) : session.questions[index];
+  const attempt = session.attempts.find(a => a.question_id === current?.id);
+  const reviewing = view === 'review';
+  const length = reviewing ? reviewIds.length : session.questions.length;
+  return <>
+    <div className="session-title"><div><h1>{session.filters.subject}{reviewing ? '檢討' : '練習'}</h1></div>
+      {reviewing && <div className="actions"><button className="secondary" disabled={reviewBusy} onClick={() => startReview(!reviewAll)}>{reviewAll ? '只看錯題與待自評' : '查看全部已答題'}</button><button className="secondary" disabled={reviewBusy} onClick={() => setView('summary')}>回到成果</button></div>}
+    </div>
+    <div className="progress-meta"><span>{length ? `第 ${index + 1} / ${length} 題` : '沒有需要檢討的題目'}</span><span>{reviewing ? '← → 切換檢討題目' : `已填答 ${answered} / ${session.questions.length} 題`}</span></div>
+    <div className="progress-track"><span style={{width: `${answered / session.questions.length * 100}%`}} /></div>
+    {!reviewing && <div className="question-nav">{session.questions.map((q, i) => <button key={q.id} title={`第 ${i + 1} 題`} aria-label={`前往第 ${i + 1} 題`} aria-current={index === i ? 'step' : undefined}
+      disabled={busy || retry} className={(index === i ? 'current ' : '') + (session.attempts.some(a => a.question_id === q.id) || hasAnswer(drafts.works[q.id]) ? 'done' : '')}
+      onClick={() => setIndex(i)}>{i + 1}</button>)}</div>}
+    {!reviewing && !!drafts.errors.length && <div className="notice error" role="alert">{drafts.errors[0]} 答案仍保留於本頁。</div>}
+    {current && <QuestionWork key={current.id + token + view} q={current} sid={sid} token={token} api={api}
+      work={attempt ? {...attempt, revision: 0} : drafts.works[current.id]} attempt={attempt} reviewing={reviewing}
+      locked={completed || busy || retry || confirm} onWork={partial => drafts.change(current.id, partial)} onAttempt={onAttempt}
+      onMove={move} onReviewBusy={setReviewBusy} onReviewError={setReviewError} />}
+    <div className="question-bottom batch-toolbar">
+      <button className="secondary" disabled={index === 0 || busy || retry || reviewBusy || reviewError} onClick={() => move(-1)}><ArrowLeft size={16} />上一題</button>
+      <span>{reviewing ? '集中檢討' : '← → 切題 · 交卷前皆可修改'}</span>
+      <button className="secondary" disabled={index >= length - 1 || busy || retry || reviewBusy || reviewError} onClick={() => move(1)}>下一題<ArrowRight size={16} /></button>
+      {!reviewing && <button className="primary" disabled={!answered || busy} onClick={() => setConfirm(true)}>{retry ? '重試交卷' : '交卷'}</button>}
+    </div>
+    {confirm && <div className="batch-overlay"><section className="panel batch-dialog" role="dialog" aria-modal="true" aria-labelledby="batch-title" tabIndex={-1}>
+      <h2 id="batch-title">{retry ? '確認交卷結果' : '確認交卷'}</h2>
+      <p>已填答 {answered} 題，未填答 {missing.length} 題。交卷後答案將鎖定，未答題不計錯。</p>
+      {retry && <p>上次交卷尚未確認成功，請重試同一份答案。</p>}
+      {error && <p role="alert" className="error">{error}</p>}
+      <div className="actions">
+        <button className="primary" disabled={busy} onClick={() => void handIn()}>{busy ? '交卷中…' : retry ? '重試交卷' : '確認交卷'}</button>
+        <button className="secondary" disabled={busy || retry} onClick={() => setConfirm(false)}>返回作答</button>
+        {!!missing.length && <button className="secondary" disabled={busy || retry} onClick={() => {setIndex(session.questions.indexOf(missing[0])); setConfirm(false);}}>前往第一題未答</button>}
+      </div>
+    </section></div>}
+  </>;
 }
 function SecureImage({
   url,
@@ -1099,238 +1108,464 @@ function SecureImage({
     </>
   );
 }
-function QuestionWork({
+
+function formatDifficulty(diff?: string): string {
+  if (!diff) return "";
+  const m = diff.match(/([1-6])\s*(?:\/\s*6|級)/);
+  if (m) return `難度 ${m[1]}`;
+  const stars = (diff.match(/★/g) || []).length;
+  if (stars > 0) return `難度 ${stars}`;
+  const d = diff.match(/[1-6]/);
+  if (d) return `難度 ${d[0]}`;
+  const cleaned = diff.replace(/[★☆]/g, "").trim();
+  return cleaned ? `難度 ${cleaned}` : "";
+}
+
+function cleanDifficultyTooltip(diff?: string): string {
+  if (!diff) return "";
+  const cleaned = diff.replace(/[★☆]/g, "").replace(/^[（(]\s*/, "").replace(/\s*[）)]$/, "").trim();
+  return cleaned ? `難度評級：${cleaned}` : formatDifficulty(diff);
+}
+
+type QuestionFeedbackItem = {
+  id: string;
+  user_id: string;
+  session_id?: string | null;
+  question_id: string;
+  category: string;
+  content: string;
+  status: string;
+  created: number;
+};
+
+const feedbackCategories: { id: string; label: string; desc: string }[] = [
+  { id: "question_error", label: "題目出錯", desc: "題幹敘述有誤、漏字錯字或題意不明" },
+  { id: "option_error", label: "選項有誤", desc: "選項內容錯誤、重複或選項缺漏" },
+  { id: "answer_error", label: "答案錯誤", desc: "參考答案／標準答案不正確或有爭議" },
+  { id: "explanation_error", label: "詳解有誤", desc: "解析說明有誤、步驟跳躍或矛盾" },
+  { id: "rendering_error", label: "排版渲染", desc: "數學公式 KaTeX 錯誤、符號或圖片異常" },
+  { id: "other", label: "其他問題", desc: "其他任何疑問或反饋" },
+];
+
+function FeedbackModal({
   q,
   sid,
-  uid,
-  token,
   api,
-  draft,
-  attempt,
-  onAttempt,
+  onClose,
 }: {
   q: Question;
-  sid: string;
-  uid: string;
-  token: string;
+  sid?: string;
   api: Api;
-  draft?: Work;
-  attempt?: Attempt;
-  onAttempt: (a: Attempt) => void;
+  onClose: () => void;
 }) {
-  const key = `study_draft:${uid}:${sid}:${q.id}`;
-  const initial = () => {
-    let local;
-    try {
-      local = JSON.parse(localStorage.getItem(key) || "null");
-    } catch {}
-    if (draft && (!local || draft.revision > local.revision)) return draft;
-    return (
-      local ||
-      draft || {
-        answer: q.kind === "written" ? "" : [],
-        note: "",
-        confidence: "",
-        elapsed: 0,
-        revision: 0,
-      }
-    );
-  };
-  const [work, setWork] = useState<Work>(initial),
-    [save, setSave] = useState("已儲存"),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
-    [retrySubmission, setRetrySubmission] = useState(false);
-  const ref = useRef(work),
-    revision = useRef(work.revision || 0),
-    elapsed = useRef(work.elapsed || 0),
-    queue = useRef(Promise.resolve()),
-    timer = useRef<ReturnType<typeof setTimeout> | null>(null),
-    submitted = useRef(!!attempt),
-    payload = useRef<any>(null);
-  const [seconds, setSeconds] = useState(elapsed.current);
+  const [category, setCategory] = useState("question_error");
+  const [content, setContent] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState(false);
+  const [history, setHistory] = useState<QuestionFeedbackItem[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(true);
+
   useEffect(() => {
-    submitted.current = !!attempt;
-    if (attempt) {
-      localStorage.removeItem(key);
-      if (timer.current) clearTimeout(timer.current);
-    }
-  }, [attempt]);
-  const persist = () => {
-    try {
-      localStorage.setItem(
-        key,
-        JSON.stringify({
-          ...ref.current,
-          elapsed: elapsed.current,
-          revision: revision.current,
-        }),
-      );
-    } catch {
-      setSave("本機儲存空間不足，請保持頁面開啟");
-    }
-  };
-  const saveNow = () => {
-    if (submitted.current) return queue.current;
-    const snap = { ...ref.current, elapsed: elapsed.current };
-    queue.current = queue.current
+    let alive = true;
+    api("/questions/" + encodeURIComponent(q.id) + "/feedback")
+      .then((data: QuestionFeedbackItem[]) => {
+        if (alive) setHistory(data);
+      })
       .catch(() => {})
-      .then(async () => {
-        if (submitted.current) return;
-        setSave("儲存中…");
-        try {
-          const r = await api(`/sessions/${sid}/drafts/${q.id}`, {
-            method: "PUT",
-            body: JSON.stringify({ ...snap, revision: revision.current }),
-          });
-          revision.current = r.revision;
-          persist();
-          setSave("已儲存");
-        } catch (e) {
-          setSave("尚未同步");
-          setError((e as Error).message);
-          throw e;
-        }
+      .finally(() => {
+        if (alive) setLoadingHistory(false);
       });
-    queue.current.catch(() => {});
-    return queue.current;
-  };
-  const change = (partial: Partial<Work>) => {
-    ref.current = { ...ref.current, ...partial };
-    setWork(ref.current);
-    persist();
-    setSave("儲存中…");
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      saveNow();
-    }, 650);
-  };
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (!document.hidden && !submitted.current) {
-        elapsed.current = Math.min(86400, elapsed.current + 1);
-        setSeconds(elapsed.current);
-        if (elapsed.current % 15 === 0) {
-          persist();
-          saveNow();
-        }
-      }
-    }, 1000);
-    const online = () => saveNow();
-    window.addEventListener("online", online);
     return () => {
-      clearInterval(interval);
-      window.removeEventListener("online", online);
-      if (timer.current) clearTimeout(timer.current);
-      if (!submitted.current) {
-        persist();
-        saveNow();
+      alive = false;
+    };
+  }, [q.id]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
       }
     };
-  }, []);
-  const select = (option: string) => {
-    const a = Array.isArray(work.answer) ? work.answer : [];
-    change({
-      answer:
-        q.kind === "single"
-          ? [option]
-          : a.includes(option)
-            ? a.filter((x) => x !== option)
-            : [...a, option],
-    });
-  };
-  async function submit() {
-    setBusy(true);
-    setError("");
-    if (timer.current) clearTimeout(timer.current);
-    try {
-      await queue.current.catch(() => {});
-      if (!payload.current)
-        payload.current = {
-          ...ref.current,
-          elapsed: elapsed.current,
-          submission_id: crypto.randomUUID(),
-        };
-      const a = await api(`/sessions/${sid}/attempts/${q.id}`, {
-        method: "POST",
-        body: JSON.stringify(payload.current),
-      });
-      submitted.current = true;
-      localStorage.removeItem(key);
-      setRetrySubmission(false);
-      onAttempt(a);
-    } catch (e) {
-      setError((e as Error).message);
-      setRetrySubmission(true);
-    } finally {
-      setBusy(false);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanContent = content.trim();
+    if (!cleanContent) {
+      setError("請填寫具體回饋內容");
+      return;
     }
-  }
-  const disabled = busy || !!attempt || retrySubmission;
+    setSubmitting(true);
+    setError("");
+    try {
+      const res: QuestionFeedbackItem = await api(
+        "/questions/" + encodeURIComponent(q.id) + "/feedback",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            category,
+            content: cleanContent,
+            session_id: sid || null,
+          }),
+        }
+      );
+      setSuccess(true);
+      setHistory((prev) => [res, ...prev]);
+      setContent("");
+    } catch (err) {
+      setError((err as Error).message || "送出失敗，請稍後再試");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const parsed = parseQuestion(q);
+  const snippet = (parsed.stem || q.body || "").replace(/[\r\n]+/g, " ").trim();
+  const truncatedSnippet = snippet.length > 90 ? snippet.slice(0, 90) + "…" : snippet;
+
   return (
-    <div className="work-grid">
-      <section className="panel question-panel">
+    <div
+      className="modal-backdrop feedback-backdrop"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="題目問題回饋"
+    >
+      <div
+        className="modal feedback-modal"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="feedback-modal-header">
+          <div className="feedback-modal-title">
+            <span className="feedback-title-icon-badge">
+              <Flag size={18} />
+            </span>
+            <div>
+              <h2>題目問題回饋</h2>
+              <span className="feedback-question-meta">
+                {q.subject} · {yearLabel(q.year, q.subject)} · 第 {q.number} 題
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="feedback-close-btn"
+            onClick={onClose}
+            aria-label="關閉回饋視窗"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        {truncatedSnippet && (
+          <div className="feedback-stem-preview">
+            <span className="preview-label">題目摘要：</span>
+            <span className="preview-content">{truncatedSnippet}</span>
+          </div>
+        )}
+
+        {success ? (
+          <div className="feedback-success-card">
+            <div className="feedback-success-icon">
+              <CheckCircle2 size={36} />
+            </div>
+            <h3>感謝你的回饋！</h3>
+            <p>你的回報已送達系統，我們會儘速核對並修正。</p>
+            <div className="feedback-success-actions">
+              <button
+                type="button"
+                className="primary"
+                onClick={onClose}
+                autoFocus
+              >
+                返回答題
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => setSuccess(false)}
+              >
+                再回報其他問題
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="feedback-form">
+            <label className="feedback-field-label">問題類型</label>
+            <div className="feedback-category-grid">
+              {feedbackCategories.map((c) => (
+                <button
+                  type="button"
+                  key={c.id}
+                  className={
+                    category === c.id
+                      ? "feedback-cat-btn selected"
+                      : "feedback-cat-btn"
+                  }
+                  onClick={() => setCategory(c.id)}
+                >
+                  <span className="cat-name">{c.label}</span>
+                  <span className="cat-desc">{c.desc}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="feedback-field-row">
+              <label className="feedback-field-label" htmlFor="feedback-text">
+                詳細說明 <span className="req">*</span>
+              </label>
+              <span className="char-count">{content.length} / 5000</span>
+            </div>
+            <textarea
+              id="feedback-text"
+              className="feedback-textarea"
+              rows={4}
+              maxLength={5000}
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              placeholder={`請描述具體問題，例如：\n• 題幹或公式第幾行有錯字／漏字\n• 選項內容有誤或缺少選項\n• 參考答案應為某選項，原因為何\n• 詳解觀念說明不清楚等…`}
+              disabled={submitting}
+              required
+            />
+
+            {error && (
+              <div className="notice error feedback-error" role="alert">
+                {error}
+              </div>
+            )}
+
+            <div className="feedback-modal-actions">
+              <button
+                type="button"
+                className="secondary"
+                onClick={onClose}
+                disabled={submitting}
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="primary"
+                disabled={submitting || !content.trim()}
+              >
+                <Send size={15} />
+                {submitting ? "送出中…" : "送出回饋"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {history.length > 0 && (
+          <div className="feedback-history-section">
+            <div className="feedback-history-header">
+              <h4>你先前對此題的回報（{history.length} 筆）</h4>
+            </div>
+            <div className="feedback-history-list">
+              {history.map((item) => {
+                const cat =
+                  feedbackCategories.find((c) => c.id === item.category)?.label ||
+                  item.category;
+                return (
+                  <div key={item.id} className="feedback-history-item">
+                    <div className="history-item-top">
+                      <span className="history-item-badge">{cat}</span>
+                      <span className="history-item-time">
+                        {new Date(item.created * 1000).toLocaleString("zh-TW", {
+                          month: "numeric",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    </div>
+                    <div className="history-item-content">{item.content}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function QuestionWork({q, sid, token, api, work, attempt, reviewing, locked, onWork, onAttempt, onMove, onReviewBusy, onReviewError}: {
+  q: Question; sid: string; token: string; api: Api; work: Work; attempt?: Attempt;
+  reviewing: boolean; locked: boolean; onWork: (partial: Partial<Work>) => void;
+  onAttempt: (a: Attempt) => void; onMove: (delta: number) => void;
+  onReviewBusy: (busy: boolean) => void; onReviewError: (error: boolean) => void;
+}) {
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [located, setLocated] = useState(-1);
+  const [supplementOpen, setSupplementOpen] = useState(!!work?.note);
+  const workElement = useRef<HTMLDivElement>(null);
+  const currentWork = useRef(work);
+  currentWork.current = work;
+  const disabled = locked || !!attempt || reviewing;
+  const parsed = parseQuestion(q);
+  const change = onWork;
+  const seconds = work?.elapsed || 0;
+  const select = (value: string) => {
+    const selected = Array.isArray(work.answer) ? work.answer : [];
+    change({answer: parsed.interactionKind === 'single' ? [value] : selected.includes(value) ? selected.filter(v => v !== value) : [...selected, value]});
+  };
+  useEffect(() => {
+    const panel = workElement.current?.querySelector<HTMLElement>('.question-panel');
+    panel?.focus({preventScroll: true});
+    panel?.scrollIntoView({block: 'start'});
+  }, [q.id]);
+  useEffect(() => {
+    if (disabled) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) onWork({elapsed: Math.min(86400, (currentWork.current?.elapsed || 0) + 1)});
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [disabled, q.id]);
+  useEffect(() => {
+    const handle = (event: KeyboardEvent) => {
+      if (feedbackOpen || document.querySelector('[role="dialog"]') || event.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('textarea, select, [contenteditable]:not([contenteditable="false"]), button, a, summary, input:not([type="radio"]):not([type="checkbox"])')) return;
+      if (['ArrowLeft', 'ArrowRight', 'Enter'].includes(event.key)) {
+        event.preventDefault();
+        onMove(event.key === 'ArrowLeft' ? -1 : 1);
+        return;
+      }
+      if (disabled || !parsed.options.length) return;
+      const key = event.key.toUpperCase();
+      let next = /^[A-E]$/.test(key) ? key.charCodeAt(0) - 65 : /^[1-5]$/.test(key) ? Number(key) - 1 : -1;
+      if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
+        const selected = Array.isArray(work.answer) ? work.answer : [];
+        const current = located >= 0 ? located : parsed.options.findIndex(opt => selected.includes(opt.value));
+        next = current < 0 ? (event.key === 'ArrowDown' ? 0 : parsed.options.length - 1)
+          : Math.max(0, Math.min(parsed.options.length - 1, current + (event.key === 'ArrowDown' ? 1 : -1)));
+      }
+      if (event.key === ' ') {
+        event.preventDefault();
+        if (parsed.interactionKind === 'multiple' && located >= 0) select(parsed.options[located].value);
+        return;
+      }
+      if (next < 0 || !parsed.options[next]) return;
+      event.preventDefault();
+      setLocated(next);
+      if (parsed.interactionKind === 'single') select(parsed.options[next].value);
+      workElement.current?.querySelectorAll<HTMLElement>('.option')[next]?.focus();
+    };
+    window.addEventListener('keydown', handle);
+    return () => window.removeEventListener('keydown', handle);
+  });
+  const interactionLabels: Record<string, string> = {single: '單選題', multiple: '多選題', fill: '填答題', essay: '非選／申論題'};
+  return (
+    <div className="work-grid" ref={workElement}>
+      <section className="panel question-panel" tabIndex={-1}>
         <div className="question-tags">
           <span>{yearLabel(q.year, q.subject)}</span>
-          <span>{labels[q.kind]}</span>
+          <span>{q.question_type || interactionLabels[parsed.interactionKind] || labels[q.kind]}</span>
+          {q.difficulty && (
+            <span className="difficulty-tag" title={cleanDifficultyTooltip(q.difficulty)}>
+              {formatDifficulty(q.difficulty)}
+            </span>
+          )}
           <span>第 {q.number} 題</span>
+          <button
+            type="button"
+            className="question-feedback-trigger"
+            onClick={() => setFeedbackOpen(true)}
+            title="題目或答案有問題？提出回報"
+            aria-label="問題回報"
+          >
+            <Flag size={13} />
+            <span>問題回饋</span>
+          </button>
         </div>
         <h2>{q.concept}</h2>
-        <p className="question-instruction">{q.body}</p>
+        {q.content_origin === "adapted" && <p className="question-provenance">改編題 · {q.source_summary}</p>}
+        {q.content_origin !== "adapted" && q.source_summary && <p className="question-provenance">{q.source_summary}</p>}
+        {parsed.passage && (
+          <div className="passage-block" aria-label="題組閱讀文章">
+            <div className="passage-header">題組文章閱讀</div>
+            <div className="passage-body">{math(parsed.passage)}</div>
+          </div>
+        )}
+        <div className="question-instruction">{math(parsed.stem)}</div>
+
+        {/* Display question images directly under stem */}
+        {q.images && q.images.length > 0 && (
+          <div className="question-images">
+            {q.images.map((img, i) => (
+              <SecureImage
+                key={i}
+                token={token}
+                url={`/study/api/media/${q.id}/question/${i}`}
+                alt={`第 ${q.number} 題原卷圖 ${i + 1}`}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Unified answering area: directly below question prompt */}
+        {(!reviewing || parsed.options.length > 0) && (
+          <div className="question-interactive-answer">
+            {!attempt && (
+              <legend className="interaction-legend">
+                {parsed.interactionKind === "multiple"
+                  ? "可複選，全部選項相符才算答對"
+                  : parsed.interactionKind === "single"
+                    ? "選擇一個答案"
+                    : parsed.interactionKind === "fill"
+                      ? "請在下方填答框輸入答案"
+                      : "先在紙上計算或思考，再輸入完整申論內容"}
+              </legend>
+            )}
+            {!attempt && (parsed.interactionKind === "fill" || parsed.interactionKind === "essay") ? (
+              <textarea
+                aria-label="你的答案"
+                rows={parsed.interactionKind === "fill" ? 2 : 4}
+                value={typeof work.answer === "string" ? work.answer : ""}
+                onChange={(e) => change({ answer: e.target.value })}
+                disabled={disabled}
+                placeholder={
+                  parsed.interactionKind === "fill"
+                    ? "輸入填答答案（例如數值、算式或簡短字詞）"
+                    : "輸入答案；整組交卷後對照參考答案自評"
+                }
+              />
+            ) : !reviewing && attempt && parsed.options.length === 0 ? <p>{formatAnswer(attempt.answer)}</p> : parsed.options.length > 0 ? (
+              <><p className="interaction-legend">{parsed.interactionKind === 'single' ? 'A–E / 1–5 / ↑↓ 直接選定答案' : 'A–E / 1–5 / ↑↓ 定位 · 空白鍵勾選／取消'} · ← → 切題</p><div className="options" role={parsed.interactionKind === 'single' ? 'radiogroup' : 'group'} aria-label="答案選項">
+                {parsed.options.map((opt, i) => {
+                  const selected = Array.isArray(work.answer) && work.answer.includes(opt.value);
+                  return <div key={opt.value} role={parsed.interactionKind === 'single' ? 'radio' : 'checkbox'} aria-checked={selected} aria-disabled={disabled}
+                    aria-label={`${opt.label} ${opt.text || ''}`} tabIndex={disabled ? -1 : located < 0 ? (i === 0 ? 0 : -1) : located === i ? 0 : -1}
+                    className={`option ${selected ? 'selected' : ''} ${located === i ? 'located' : ''} ${disabled ? 'disabled' : ''}`}
+                    onFocus={() => setLocated(i)} onClick={() => {if (!disabled) {setLocated(i); select(opt.value);}}}>
+                    {parsed.interactionKind === 'multiple' && <span className="multi-check" aria-hidden="true">{selected ? '✓' : ''}</span>}
+                    <span className="option-badge">{opt.label}</span>
+                    <div className="option-content">{opt.text && opt.text !== opt.label ? <span className="option-text">{math(opt.text)}</span> : <span className="option-caption">選項 {opt.label}</span>}</div>
+                  </div>;
+                })}
+              </div></>
+            ) : null}
+          </div>
+        )}
       </section>
       <aside className="answer-panel panel">
         <div className="answer-heading">
-          <h2>{attempt ? "作答結果" : "你的作答"}</h2>
+          <h2>{reviewing ? "作答結果" : "補充紀錄"}</h2>
           <span>
             <Clock size={14} />
             {Math.floor((attempt?.elapsed ?? seconds) / 60)}:
             {String((attempt?.elapsed ?? seconds) % 60).padStart(2, "0")}
           </span>
         </div>
-        {!attempt ? (
+        {!reviewing ? (
           <>
+            {attempt && <p>此題先前已提交，答案已鎖定；交卷後一起檢討。</p>}
+            <details open={supplementOpen} onToggle={e => setSupplementOpen(e.currentTarget.open)}><summary>筆記與把握度（選填）</summary>
             <fieldset disabled={disabled}>
-              <legend>
-                {q.kind === "multiple"
-                  ? "可複選，全部選項相符才算答對"
-                  : q.kind === "single"
-                    ? "選擇一個答案"
-                    : "先在紙上計算，再輸入答案"}
-              </legend>
-              {q.kind === "written" ? (
-                <textarea
-                  aria-label="你的答案"
-                  rows={4}
-                  value={typeof work.answer === "string" ? work.answer : ""}
-                  onChange={(e) => change({ answer: e.target.value })}
-                  placeholder="輸入答案；提交後對照參考答案自評"
-                />
-              ) : (
-                <div className="options">
-                  {q.options.map((o) => (
-                    <label
-                      className={
-                        Array.isArray(work.answer) && work.answer.includes(o)
-                          ? "option selected"
-                          : "option"
-                      }
-                      key={o}
-                    >
-                      <input
-                        type={q.kind === "single" ? "radio" : "checkbox"}
-                        name={q.id}
-                        checked={
-                          Array.isArray(work.answer) && work.answer.includes(o)
-                        }
-                        onChange={() => select(o)}
-                      />
-                      <span>{o}</span>
-                      <span className="option-caption">選項 {o}</span>
-                      <Check className="option-check" size={17} />
-                    </label>
-                  ))}
-                </div>
-              )}
               <label className="field-title">
                 對這題有多大把握？ <small>選填</small>
               </label>
@@ -1339,6 +1574,7 @@ function QuestionWork({
                   <button
                     type="button"
                     key={v}
+                    disabled={disabled}
                     className={work.confidence === v ? "selected" : ""}
                     onClick={() =>
                       change({ confidence: work.confidence === v ? "" : v })
@@ -1352,6 +1588,7 @@ function QuestionWork({
                 解題筆記 <small>選填</small>
                 <textarea
                   rows={3}
+                  disabled={disabled}
                   value={work.note}
                   onChange={(e) => change({ note: e.target.value })}
                   placeholder="記下思路，或卡住的地方…"
@@ -1359,44 +1596,28 @@ function QuestionWork({
                 />
               </label>
             </fieldset>
-            {error && (
-              <div className="notice error" role="alert">
-                {error}
-              </div>
-            )}
-            <div className="submit-area">
-              <button
-                className="primary"
-                disabled={
-                  busy ||
-                  (!retrySubmission &&
-                    (Array.isArray(work.answer)
-                      ? work.answer.length === 0
-                      : !work.answer.trim()))
-                }
-                onClick={submit}
-              >
-                {busy ? "提交中…" : retrySubmission ? "重試提交" : "提交答案"}
-                <ArrowRight size={17} />
-              </button>
-              <div className="save-status" aria-live="polite">
-                {save === "已儲存" ? <Check size={13} /> : <Clock size={13} />}{" "}
-                {save}
-                {save === "尚未同步" && !retrySubmission && (
-                  <button onClick={() => saveNow()}>重試</button>
-                )}
-              </div>
-            </div>
+            </details>
           </>
         ) : (
-          <Result
+          attempt && <Result
             attempt={attempt}
             token={token}
             api={api}
             onChange={onAttempt}
+            onBusy={onReviewBusy}
+            onError={onReviewError}
+            onOpenFeedback={() => setFeedbackOpen(true)}
           />
         )}
       </aside>
+      {feedbackOpen && (
+        <FeedbackModal
+          q={q}
+          sid={sid}
+          api={api}
+          onClose={() => setFeedbackOpen(false)}
+        />
+      )}
     </div>
   );
 }
@@ -1405,16 +1626,24 @@ function Result({
   token,
   api,
   onChange,
+  onOpenFeedback,
+  onBusy,
+  onError,
 }: {
   attempt: Attempt;
   token: string;
   api: Api;
   onChange: (a: Attempt) => void;
+  onOpenFeedback?: () => void;
+  onBusy?: (busy: boolean) => void;
+  onError?: (error: boolean) => void;
 }) {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const retryChange = useRef<{result?: string; reason?: string}>({});
   async function change(result?: string, reason?: string) {
-    setBusy(true);
+    retryChange.current = {result, reason};
+    setBusy(true); onBusy?.(true);
     try {
       onChange(
         await api("/attempts/" + a.id, {
@@ -1425,11 +1654,11 @@ function Result({
           }),
         }),
       );
-      setError("");
+      setError(""); onError?.(false);
     } catch (e) {
-      setError((e as Error).message);
+      setError((e as Error).message); onError?.(true);
     } finally {
-      setBusy(false);
+      setBusy(false); onBusy?.(false);
     }
   }
   return (
@@ -1460,7 +1689,14 @@ function Result({
             alt="此小題參考答案圖"
           />
         ))}
-        <small>依原卷簡答核對；本題未另附完整詳解。</small>
+        {(a.explanation || (a.question as any)?.explanation) ? (
+          <div className="explanation-box">
+            <label>詳解說明</label>
+            <div className="explanation-text">{math(a.explanation || (a.question as any)?.explanation)}</div>
+          </div>
+        ) : (
+          <small>依原卷簡答核對；本題未另附完整詳解。</small>
+        )}
       </div>
       {a.method === "self" && (
         <div className="self-assessment">
@@ -1502,8 +1738,18 @@ function Result({
       )}
       {error && (
         <p className="error" role="alert">
-          {error}
+          {error} <button disabled={busy} onClick={() => change(retryChange.current.result, retryChange.current.reason)}>重試儲存</button><button disabled={busy} onClick={() => {setError(""); onError?.(false);}}>稍後自評</button>
         </p>
+      )}
+      {onOpenFeedback && (
+        <button
+          type="button"
+          className="feedback-result-trigger"
+          onClick={onOpenFeedback}
+        >
+          <Flag size={14} />
+          <span>題目、答案或解析有問題？提出回報</span>
+        </button>
       )}
       <a
         className="related"

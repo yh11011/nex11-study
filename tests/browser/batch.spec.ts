@@ -1,0 +1,208 @@
+import {test, expect, Page} from '@playwright/test';
+
+async function start(page: Page, name: string) {
+  await page.goto('/study/');
+  await page.getByLabel('帳號或 Email').fill(name);
+  await page.getByLabel('密碼', {exact: true}).fill('study-test-password');
+  await page.getByRole('button', {name: '進入 Study'}).click();
+  await expect(page.getByRole('heading', {name: '今天，往前一點點。'})).toBeVisible();
+  await page.goto('/study/#practice');
+  const response = page.waitForResponse(r => /\/api\/sessions\/[^/]+$/.test(new URL(r.url()).pathname) && r.request().method() === 'GET');
+  await page.getByRole('button', {name: '開始練習', exact: true}).click();
+  const session = await (await response).json();
+  await expect(page.locator('.question-panel')).toBeVisible();
+  return session;
+}
+async function go(page: Page, n: number) {
+  await page.getByRole('button', {name: `前往第 ${n + 1} 題`, exact: true}).click();
+  await expect(page.locator('.progress-meta')).toContainText(`第 ${n + 1} /`);
+}
+async function handIn(page: Page) {
+  await page.getByRole('button', {name: '交卷', exact: true}).click();
+  await page.getByRole('button', {name: '確認交卷', exact: true}).click();
+  await expect(page.getByRole('heading', {name: '這一組，練習完成。'})).toBeVisible();
+}
+
+test('single selects directly; multiple locates then toggles; arrows retain editable answers', async ({page}) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const session = await start(page, 'batch-keys');
+  const single = session.questions.findIndex((q: any) => q.kind === 'single');
+  const multiple = session.questions.findIndex((q: any) => q.kind === 'multiple');
+  await go(page, single);
+  // Clicking an already-current question button leaves native button focus; focus the stem.
+  await page.locator('.question-panel').focus();
+  const options = page.locator('.option');
+  await page.keyboard.press('b');
+  await expect(options.nth(1)).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('ArrowDown');
+  await expect(options.nth(2)).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('1');
+  await expect(options.nth(0)).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('ArrowUp');
+  await expect(options.nth(0)).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.progress-meta')).toContainText(`第 ${single + 2} /`);
+  await page.keyboard.press('ArrowLeft');
+  await expect(options.nth(0)).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('2');
+  await expect(options.nth(1)).toHaveAttribute('aria-checked', 'true');
+  await go(page, multiple);
+  await page.locator('.question-panel').focus();
+  await page.keyboard.press('a');
+  await expect(options.nth(0)).toBeFocused();
+  await expect(options.nth(0)).toHaveAttribute('aria-checked', 'false');
+  await page.keyboard.press('Space');
+  await expect(options.nth(0)).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('ArrowDown');
+  await expect(options.nth(1)).toBeFocused();
+  await expect(options.nth(1)).toHaveAttribute('aria-checked', 'false');
+  await page.keyboard.press('Space');
+  await expect(options.nth(1)).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('1');
+  await page.keyboard.press('Space');
+  await expect(options.nth(0)).toHaveAttribute('aria-checked', 'false');
+  await expect(options.nth(1)).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('.result-banner')).toHaveCount(0);
+  await expect(page.getByText('參考答案', {exact: true})).toHaveCount(0);
+  await page.reload();
+  await expect(options.nth(1)).toHaveAttribute('aria-checked', 'true');
+  await page.screenshot({path: 'test-results/batch-keyboard-desktop.png', fullPage: true});
+  await handIn(page);
+  await page.getByRole('button', {name: '查看全部已答題', exact: true}).click();
+  await expect(options.nth(1)).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByText('參考答案', {exact: true})).toBeVisible();
+  await page.locator('.question-panel').focus();
+  await page.keyboard.press('a');
+  await expect(options.nth(1)).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.progress-meta')).toContainText('第 2 / 2');
+  expect(errors).toEqual([]);
+});
+
+test('lost submission response retries the same batch across reload without duplicates', async ({page}) => {
+  await start(page, 'batch-retry');
+  await page.locator('.question-panel').focus();
+  await page.keyboard.press('a');
+  const submissions: any[] = [];
+  await page.route('**/api/sessions/*/submit', async route => {
+    submissions.push(route.request().postDataJSON());
+    const response = await route.fetch();
+    if (submissions.length === 1) await route.abort('failed');
+    else await route.fulfill({response});
+  });
+  await page.getByRole('button', {name: '交卷', exact: true}).click();
+  await page.getByRole('button', {name: '確認交卷', exact: true}).click();
+  await expect(page.getByRole('dialog')).toContainText('上次交卷尚未確認成功');
+  await expect(page.getByRole('button', {name: '返回作答', exact: true})).toBeDisabled();
+  await page.getByRole('dialog').getByRole('button', {name: '重試交卷', exact: true}).click();
+  await expect(page.getByRole('heading', {name: '這一組，練習完成。'})).toBeVisible();
+  expect(submissions).toHaveLength(2);
+  expect(submissions[0]).toEqual(submissions[1]);
+  await page.reload();
+  await expect(page.getByRole('heading', {name: '這一組，練習完成。'})).toBeVisible();
+  await expect(page.locator('.summary')).toContainText('已作答 1 /');
+});
+
+test('blank questions, input guards, final boundary and mobile self assessment', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  const session = await start(page, 'batch-written');
+  await expect(page.getByRole('button', {name: '交卷', exact: true})).toBeDisabled();
+  const written = session.questions.findIndex((q: any) => q.kind === 'written');
+  await go(page, written);
+  const answer = page.getByRole('textbox', {name: '你的答案', exact: true});
+  await answer.fill('abc');
+  await answer.press('ArrowLeft');
+  await answer.press('Enter');
+  await expect(page.locator('.progress-meta')).toContainText(`第 ${written + 1} /`);
+  await expect(answer).toHaveValue('ab\nc');
+  await go(page, session.questions.length - 1);
+  await page.locator('.question-panel').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', {name: '交卷', exact: true}).click();
+  await expect(page.getByRole('dialog')).toContainText(`未填答 ${session.questions.length - 1} 題`);
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('.progress-meta')).toContainText(`第 ${session.questions.length} /`);
+  await page.getByRole('button', {name: '前往第一題未答'}).click();
+  await expect(page.locator('.progress-meta')).toContainText('第 1 /');
+  await handIn(page);
+  await page.getByRole('button', {name: '開始檢討', exact: true}).click();
+  await expect(page.locator('.result-banner')).toContainText('待自評');
+  let patches = 0;
+  await page.route('**/api/attempts/*', async route => {
+    patches++;
+    if (patches === 1) await route.fulfill({status: 503, json: {detail: '測試自評失敗'}});
+    else await route.continue();
+  });
+  await page.getByRole('button', {name: '部分正確', exact: true}).click();
+  await expect(page.getByRole('alert')).toContainText('測試自評失敗');
+  await page.getByRole('button', {name: '重試儲存'}).click();
+  await expect(page.locator('.result-banner')).toContainText('部分正確');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.screenshot({path: 'test-results/batch-review-mobile.png', fullPage: true});
+});
+
+test('offline hand-in snapshot survives reload; validation failure returns to editing', async ({page}) => {
+  await start(page, 'batch-offline-reload');
+  await page.keyboard.press('a');
+  const requests: any[] = [];
+  await page.route('**/api/sessions/*/submit', async route => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) await route.abort('failed');
+    else await route.fulfill({status: 422, json: {detail: '請修正答案'}});
+  });
+  await page.getByRole('button', {name: '交卷', exact: true}).click();
+  await page.getByRole('button', {name: '確認交卷', exact: true}).click();
+  await expect(page.getByRole('dialog')).toContainText('上次交卷尚未確認成功');
+  await page.reload();
+  await expect(page.getByRole('dialog')).toContainText('上次交卷尚未確認成功');
+  await page.getByRole('dialog').getByRole('button', {name: '重試交卷', exact: true}).click();
+  await expect(page.getByRole('dialog')).toContainText('請修正答案');
+  expect(requests[0]).toEqual(requests[1]);
+  await page.getByRole('button', {name: '返回作答', exact: true}).click();
+  await page.locator('.question-panel').focus();
+  await page.keyboard.press('b');
+  await expect(page.locator('.option').nth(1)).toHaveAttribute('aria-checked', 'true');
+  await page.unroute('**/api/sessions/*/submit');
+  await handIn(page);
+});
+
+test('notes, repeat and IME keys do not hijack input or skip questions', async ({page}) => {
+  await start(page, 'batch-key-guards');
+  await page.keyboard.press('a');
+  await page.locator('.question-panel').dispatchEvent('keydown', {key: 'ArrowRight', repeat: true, bubbles: true});
+  await page.locator('.question-panel').dispatchEvent('keydown', {key: 'ArrowRight', isComposing: true, bubbles: true});
+  await expect(page.locator('.progress-meta')).toContainText('第 1 /');
+  await page.locator('summary').click();
+  const note = page.getByPlaceholder('記下思路，或卡住的地方…');
+  await note.fill('note');
+  await note.press('ArrowLeft');
+  await note.press('b');
+  await note.press('Enter');
+  await expect(note).toHaveValue('notb\ne');
+  await expect(page.locator('.option').nth(0)).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('.progress-meta')).toContainText('第 1 /');
+  await page.reload();
+  await expect(note).toHaveValue('notb\ne');
+  await page.locator('.question-panel').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
+  await expect(note).toHaveValue('notb\ne');
+});
+
+test('history deep link opens the submitted question and survives reload', async ({page}) => {
+  const session = await start(page, 'batch-history');
+  const target = session.questions.findIndex((q: any) => q.kind === 'single');
+  await go(page, target);
+  await page.locator('.option').first().click();
+  await handIn(page);
+  await page.goto('/study/#history');
+  await page.locator('.history-row').first().click();
+  await expect(page.locator('.result-banner')).toBeVisible();
+  await expect(page.locator('.question-panel')).toContainText(session.questions[target].number);
+  await page.reload();
+  await expect(page.locator('.result-banner')).toBeVisible();
+  await expect(page.getByRole('button', {name: '回到成果'})).toBeVisible();
+});

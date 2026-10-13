@@ -15,7 +15,9 @@ app.app.router.routes=[r for r in app.app.router.routes if r.path!='/study/api/l
 @app.app.post('/study/api/login')
 def mock_login(body:app.Login):
     if body.password!='study-test-password':raise HTTPException(401,'帳號或密碼錯誤')
-    sub='1' if body.username_or_email=='yh-test' else '88801' if body.username_or_email=='student' else '88802'
+    if body.username_or_email=='yh-test': sub='1'
+    elif body.username_or_email=='student': sub='88801'
+    else: sub=str(88800 + (abs(hash(body.username_or_email)) % 100000) + 10)
     return {'access_token':jwt.encode({'sub':sub,'exp':int(time.time())+3600},os.environ['JWT_SECRET_KEY'],algorithm='HS256')}
 if __name__=='__main__':
     import uvicorn
