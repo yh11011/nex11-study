@@ -36,7 +36,7 @@ import { Library } from "./Library";
 const Notes = React.lazy(() => import("./Notes").then(m => ({default:m.Notes})));
 import { Mcp } from "./Mcp";
 import { useSessionWork, hasAnswer } from "./sessionWork";
-import { requestWithTimeout } from "./request";
+import { requestWithTimeout, readApiResponse } from "./request";
 import { parseQuestion } from "./presentation";
 
 type Question = {
@@ -229,16 +229,8 @@ function App() {
         ...init.headers,
       },
     });
-    const body = await r.json().catch(() => ({ detail: "伺服器回應異常" }));
-    if (!r.ok) {
-      if (r.status === 401) {
-        setExpired(true);
-      }
-      throw Object.assign(new Error(
-        typeof body.detail === "string" ? body.detail : "請確認輸入內容",
-      ), {status: r.status});
-    }
-    return body;
+    if (r.status === 401) setExpired(true);
+    return readApiResponse(r);
   };
   useEffect(() => {
     const fn = () => setRoute(location.hash.slice(1) || "home");
