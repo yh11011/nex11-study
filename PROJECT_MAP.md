@@ -12,6 +12,7 @@
 | 題庫匯入及重建 | `scripts/build_bank.py` | `scripts/rebuild_questions.sh`、`tests/test_question_import_safety.py` | 題目結構與匯入安全測試 |
 | 題目校對及改編匯入 | `scripts/apply_question_reviews.py` | `scripts/question_quality.py`（內容指紋）、`scripts/audit_question_db.py`、私人校對紀錄 `data/private/` | tests/test_question_quality.py；tests/test_authored_answers.py |
 | MCP 全資料讀取、筆記管理及對話摘要 | `study_mcp.py` | `notes_mcp.py`、`src/Mcp.tsx`、`MCP.md`、共用 Auth OAuth | tests/test_mcp.py；tests/browser |
+| 自主演進紀錄 | `docs/PROJECT_EVOLUTION.md` | 工作分支、各輪證據及後續候選 | Git 歷史與各輪驗證 |
 | 部署及反向代理 | `deploy/study.service` | `deploy/nginx-location.conf`、`README.md` | /study/api/health |
 
 ## 部署與交付入口
@@ -24,6 +25,7 @@
 
 每輪修改後核對並新增一筆，最多 20 筆，最新在前；純討論與唯讀查詢不新增。
 
+- 2026-10-14：修正計時保存排程延後答案同步；sessionWork.ts 依較早期限保存，新增受控時鐘回歸測試與演進紀錄。
 - 2026-10-13：刷題改為左右自由切題、單選直接選定、多選定位後空白勾選與整組交卷；新增 sessionWork.ts 統一背景保存，交卷使用資料庫交易與冪等重試，成果頁提供集中檢討；Nginx 請求上限調為 1 MB 以容納整組答案。
 - 2026-10-13：新增純文字題目校對匯入、原題／改編來源標示與內容指紋檢查；公式分為行內及獨立顯示，不支援的公式保留原文提示。校對及來源證據留在 data/private/，歷史作答仍引用原題版本。
 - 2026-10-07：答題頁面新增題目問題回饋功能；支援於作答中及自評結果區直接回報題目出錯、選項、答案、詳解或排版異常，提供浮層回饋介面、歷史提報檢視，不中斷做題草稿與計時。

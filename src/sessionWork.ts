@@ -10,6 +10,7 @@ export function useSessionWork(uid: string, sid: string, api: Api) {
   const works = useRef<Record<string, SessionWork>>({});
   const queues = useRef<Record<string, Promise<void>>>({});
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const deadlines = useRef<Record<string, number>>({});
   const stopped = useRef(false);
   const alive = useRef(true);
   const [version, redraw] = useState(0);
@@ -49,11 +50,19 @@ export function useSessionWork(uid: string, sid: string, api: Api) {
     works.current[qid] = {...works.current[qid], ...partial};
     persist(qid);
     redraw(v => v + 1);
-    // Timer ticks do not postpone a pending answer save indefinitely.
-    if (!timers.current[qid]) timers.current[qid] = setTimeout(() => {
-      delete timers.current[qid];
-      void save(qid);
-    }, Object.keys(partial).length === 1 && 'elapsed' in partial ? 15000 : 650);
+    // Promote a timer-only save when an answer changes; never postpone a
+    // pending save for later edits or elapsed ticks.
+    const delay = Object.keys(partial).length === 1 && 'elapsed' in partial ? 15000 : 650;
+    const deadline = Date.now() + delay;
+    if (!timers.current[qid] || deadline < deadlines.current[qid]) {
+      clearTimeout(timers.current[qid]);
+      deadlines.current[qid] = deadline;
+      timers.current[qid] = setTimeout(() => {
+        delete timers.current[qid];
+        delete deadlines.current[qid];
+        void save(qid);
+      }, delay);
+    }
   };
   const freeze = async () => {
     stopped.current = true;

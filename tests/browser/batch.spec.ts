@@ -206,3 +206,33 @@ test('history deep link opens the submitted question and survives reload', async
   await expect(page.locator('.result-banner')).toBeVisible();
   await expect(page.getByRole('button', {name: '回到成果'})).toBeVisible();
 });
+
+test('answer edits advance a timer-only save without later ticks delaying it', async ({page}) => {
+  await page.clock.install();
+  await page.clock.pauseAt(new Date());
+  const session = await start(page, 'batch-save-deadline');
+  const q = session.questions[0];
+  const saves: any[] = [];
+  await page.route(`**/api/sessions/${session.id}/drafts/${q.id}`, async route => {
+    saves.push(route.request().postDataJSON());
+    await route.fulfill({json: {revision: saves.length}});
+  });
+  // The first elapsed tick schedules a low-frequency save.
+  await page.clock.runFor(1000);
+  expect(saves).toHaveLength(0);
+  await page.locator('.option').first().click();
+  await page.clock.runFor(650);
+  await expect.poll(() => saves.length).toBe(1);
+  expect(saves[0].answer).toEqual([q.options[0]]);
+
+  // Another elapsed tick must not force a request every second.
+  await page.clock.runFor(1000);
+  expect(saves).toHaveLength(1);
+  await page.locator('.option').nth(1).click();
+  // Cross the next elapsed tick before the answer deadline.
+  await page.clock.runFor(650);
+  await expect.poll(() => saves.length).toBe(2);
+  expect(saves[1].answer).toEqual([q.options[1]]);
+  await page.clock.runFor(16000);
+  await expect.poll(() => saves.length).toBe(3);
+});
