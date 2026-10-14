@@ -6,11 +6,12 @@
 | --- | --- | --- | --- |
 | 作答、題目、紀錄及登入 API | `app.py` | `tests/test_api.py`、`tests/test_batch_submission.py` | pytest tests/test_api.py tests/test_batch_submission.py |
 | 前端主流程與整組交卷／檢討 | `src/main.tsx` | `src/sessionWork.ts`（跨題答案與同步佇列）、`src/style.css`、`src/MathText.tsx`（公式顯示） | npm run build；tests/browser/batch.spec.ts、tests/browser/math.spec.ts |
-| 教材與進度 | `library.py` | `src/Library.tsx`、`tests/test_library.py` | tests/test_library.py |
+| 完整段考／學測原卷、逐題索引與進度 | `library.py` | `src/Library.tsx`、`src/PaperReader.tsx`、`scripts/build_exam_materials.py`、私人清冊 `data/private/` | tests/test_library.py、tests/test_exam_materials.py；tests/browser/papers.spec.ts |
 | 筆記 | `notes.py` | `notes_vault.py`、`src/Notes.tsx`、`src/notes.css`、`tests/test_notes.py` | tests/test_notes.py；tests/browser/notes.spec.ts |
 | CTF 系列 | `ctf_series.py` | `src/CtfSeries.tsx`、`tests/test_ctf_series.py` | tests/test_ctf_series.py |
 | 題庫匯入及重建 | `scripts/build_bank.py` | `scripts/rebuild_questions.sh`、`tests/test_question_import_safety.py` | 題目結構與匯入安全測試 |
-| 題目校對及改編匯入 | `scripts/apply_question_reviews.py` | `scripts/question_quality.py`（內容指紋）、`scripts/audit_question_db.py`、私人校對紀錄 `data/private/` | tests/test_question_quality.py；tests/test_authored_answers.py |
+| 學測擷取及完整原卷資料驗證 | `scripts/extract_all_gsat.py` | `scripts/audit_exam_materials.py`、`scripts/build_exam_materials.py`、`tests/test_exam_materials.py` | 私人候選資料的雜湊、頁數、題號與權限檢查 |
+| 題目校對及改編匯入 | `scripts/apply_question_reviews.py` | `scripts/question_quality.py`（內容指紋）、`scripts/apply_answer_evidence.py`（只修來源可核對的答案）、`scripts/audit_question_db.py`、私人校對紀錄 `data/private/` | tests/test_question_quality.py；tests/test_authored_answers.py |
 | MCP 全資料讀取、筆記管理及對話摘要 | `study_mcp.py` | `notes_mcp.py`、`src/Mcp.tsx`、`MCP.md`、共用 Auth OAuth | tests/test_mcp.py；tests/browser |
 | 部署及反向代理 | `deploy/study.service` | `deploy/nginx-location.conf`、`README.md` | /study/api/health |
 
@@ -24,6 +25,7 @@
 
 每輪修改後核對並新增一筆，最多 20 筆，最新在前；純討論與唯讀查詢不新增。
 
+- 2026-10-14：補齊全部已取得段考原卷入口與來源索引、新增授權逐頁閱讀及檢討來源連結；重寫學測擷取，修復數學選填答案、國寫／英文缺題與跨頁答案表。答案證據與原卷保留私人資料，未校對索引不啟用自動判分。
 - 2026-10-13：刷題改為左右自由切題、單選直接選定、多選定位後空白勾選與整組交卷；新增 sessionWork.ts 統一背景保存，交卷使用資料庫交易與冪等重試，成果頁提供集中檢討；Nginx 請求上限調為 1 MB 以容納整組答案。
 - 2026-10-13：新增純文字題目校對匯入、原題／改編來源標示與內容指紋檢查；公式分為行內及獨立顯示，不支援的公式保留原文提示。校對及來源證據留在 data/private/，歷史作答仍引用原題版本。
 - 2026-10-07：答題頁面新增題目問題回饋功能；支援於作答中及自評結果區直接回報題目出錯、選項、答案、詳解或排版異常，提供浮層回饋介面、歷史提報檢視，不中斷做題草稿與計時。

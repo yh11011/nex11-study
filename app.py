@@ -475,6 +475,7 @@ def attempt_output(c,r):
     d['question']=public(q); d['reference']=q['answer']; d['reference_images']=q.get('answer_images',[])
     d['explanation']=q.get('explanation', '')
     d['difficulty']=q.get('difficulty', '')
+    d['source_reference']=library_access['source_reference'](q.get('source_sha256'),d['user_id'])
     return d
 
 

@@ -18,6 +18,11 @@ if [[ -f data/private/question-reviews.json ]]; then
     --report data/private/question-review-report.json
   mv data/catalog.reviewed.json data/catalog.json
 fi
+if [[ -f data/private/answer-evidence.json ]]; then
+  "$PYTHON" -m scripts.apply_answer_evidence --catalog data/catalog.json \
+    --evidence data/private/answer-evidence.json --output data/catalog.answers.json
+  mv data/catalog.answers.json data/catalog.json
+fi
 "$PYTHON" scripts/import_question_catalog.py --db "$DB" \
   --json data/QUESTION_DB_AUDIT.json --markdown data/QUESTION_DB_AUDIT.md
 

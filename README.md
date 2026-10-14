@@ -151,3 +151,19 @@ are deactivated rather than deleted, while new sessions select only active
 改編題使用獨立 source_id 並記錄 original_source_id；原版保留為待修訂題，舊練習與作答不刪除。校對後更動題幹、選項、答案或來源會使內容指紋失效，匯入時停用至重新核對。重建流程存在私人校對檔時會套用修正；來源 SHA 變動會中止套用，避免沿用過期答案。
 
 候選題庫可用 `STUDY_CATALOG=/absolute/path/catalog.candidate.json` 搭配隔離 `STUDY_DB` 驗證；候選前端用 `npm run build -- --outDir /tmp/study-candidate-dist --emptyOutDir` 建置，瀏覽器測試以 `STUDY_DIST=/tmp/study-candidate-dist npm run test:e2e` 指定，避免驗證過程替換正式 dist。
+
+
+## 完整原卷與來源索引
+
+`/study/#term` 提供全部已取得的高二段考來源原卷；由段考練習頁或交卷後的來源連結進入。原卷、逐題索引及參考附件維持私人存取。學測沿用 `/study/#gsat`，並保留既有答案附件權限。原卷閱讀支援附件切換、題號定位、逐頁顯示與原有整卷筆記；圖片與公式以原 PDF 為準。逐題文字是輔助索引，不能視為已完成內容校對，也不會自動加入現有刷題題池。
+
+產生資料先使用隔離目錄：
+
+1. `scripts/extract_all_gsat.py --output <private-candidate.json>` 重新擷取 111–115 學測；只有明確傳入 `--db` 才寫入 SQLite，而且一律 `active=0`、`pending_review`，拒絕覆寫活躍題目。
+2. 將既有私人 `gsat.json` 與 `gsat/` 複製至候選私人目錄，再執行 `scripts/build_exam_materials.py --private <candidate-private-dir> --gsat-questions <private-candidate.json>`。它保留來源 PDF 原始位元組、SHA256、所有頁面及既有學測 ID／附件權限，建立段考清冊及來源索引。
+3. 執行 `scripts/audit_exam_materials.py --private <candidate-private-dir> --output <private-report.json>`。`files_passed` 只代表檔案、頁數、索引與來源雜湊通過；`content_review_complete` 不因此變成 true。缺原始答案／評分依據的試卷須明列待補件。
+4. 候選資料測試可設定 `STUDY_LIBRARY_DIR`，配合隔離的 `STUDY_DB` 與 `STUDY_CATALOG`；不要以正式 SQLite 作為測試資料庫。驗證後才以原子替換發布私人清冊，保留資料庫及原清冊備份。
+
+私人 `answer-evidence.json` 記錄答案修復前後的內容指紋、來源 SHA256 與頁碼。`scripts/apply_answer_evidence.py` 僅替換已確認的參考答案，保留題型、grading、可用狀態；來源或題幹變動會中止套用。重建流程會套用該檔，舊作答繼續引用原題版本。
+
+若官方 PDF 本身有題號誤植，可在該科私人下載目錄放置 `answer-heading-corrections.json`，內容必須綁定來源 SHA256、實際頁碼及確切原字串；更換來源後必須重新核對，不修改原始 PDF。

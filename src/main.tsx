@@ -84,6 +84,7 @@ type Attempt = {
   result: string;
   reference: string;
   reference_images: string[];
+  source_reference?: {id:string;title:string}|null;
   explanation?: string;
   difficulty?: string;
   created: number;
@@ -377,6 +378,7 @@ function App() {
                 {error} <button onClick={updated}>重試</button>
               </div>
             )}
+            {active === "term" && <Library key={token+"term"} track="term" initialId={route.split("/")[1]} api={api} token={token}/>}
             {active === "gsat" && (access?.gsat ? <Library key={token+"gsat"} track="gsat" api={api} token={token}/> : <p>此帳號沒有可存取的學測資料。</p>)}
             {active === "ctf" && <Library key={token+"ctf"} track="ctf" api={api} token={token} />}
             {active === "mcp" && <Mcp key={uid} api={api} />}
@@ -627,6 +629,7 @@ function Home({
       </div>
       <div className="section-title">
         <h2>段考 · 選一科，開始練習</h2>
+        <p><a href="#term">閱讀全部段考原卷與逐題索引 →</a></p>
         <span>原始試卷核對 · 逐題保存紀錄</span>
       </div>
       <div className="subject-grid">
@@ -741,6 +744,7 @@ function Practice({
       </p>
       <section className="panel practice-panel">
         <h2>安排一組練習</h2>
+        {!isApcs && <p><a href="#term">閱讀全部段考原卷與逐題索引 →</a></p>}
         <label className="practice-subject-select">選擇科目
           <select aria-label="選擇科目" value={subject} onChange={(e) => {
             setSubject(e.target.value); setConcept(""); setExam(""); setYear("");
@@ -1681,6 +1685,7 @@ function Result({
         <p>{formatAnswer(a.answer)}</p>
         <label>參考答案</label>
         <div className="reference">{math(a.reference)}</div>
+        {a.source_reference&&<p><a href={"#term/"+a.source_reference.id}>查看完整原卷與來源答案 →</a></p>}
         {a.reference_images.map((_, i) => (
           <SecureImage
             key={i}

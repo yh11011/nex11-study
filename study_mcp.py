@@ -130,11 +130,11 @@ def install(app, db, user, root, unpack, question, library, notes, analytics):
         with db() as c:
             qs=[unpack(r) for r in c.execute('SELECT * FROM question_versions WHERE active=1')]
         return {'question_subjects':sorted({q['subject'] for q in qs}), 'concepts':sorted({q['concept'] for q in qs}),
-                'library':{track:len(library['listing'](track,owner)) for track in ('gsat','ctf')},
-                'types':['question','gsat','ctf','note','summary','records'], 'website':BASE+'/#mcp'}
+                'library':{track:len(library['listing'](track,owner)) for track in ('gsat','ctf','term')},
+                'types':['question','gsat','ctf','term','note','summary','records'], 'website':BASE+'/#mcp'}
 
     @tool()
-    def search(query: Annotated[str,Field(max_length=300)]='', kind: Literal['all','question','gsat','ctf','note','summary']='all',
+    def search(query: Annotated[str,Field(max_length=300)]='', kind: Literal['all','question','gsat','ctf','term','note','summary']='all',
                subject: str='', concept: str='', year: int=0, exam: int=0, series: str='', readiness: str='',
                offset: Annotated[int,Field(ge=0)]=0, limit: Annotated[int,Field(ge=1,le=50)]=20) -> dict[str, Any]:
         """Search authorized metadata, question text, library descriptions, note filenames and summary text. Read notes separately for full content."""
@@ -147,7 +147,7 @@ def install(app, db, user, root, unpack, question, library, notes, analytics):
                     if subject and q['subject']!=subject or concept and q['concept']!=concept or year and q['year']!=year or exam and q['exam']!=exam:continue
                     if matches(' '.join(str(q.get(k,'')) for k in ('body','concept','subject','source'))):
                         rows.append({'type':'question','id':q['id'],'title':q['subject']+' '+str(q['number']), 'concept':q['concept'],'status':q['status'],'source':q['source'],'excerpt':q['body'][:500]})
-        for track in ('gsat','ctf'):
+        for track in ('gsat','ctf','term'):
             if kind not in ('all',track):continue
             for item in library['listing'](track,owner):
                 if subject and item.get('subject')!=subject:continue
@@ -170,7 +170,7 @@ def install(app, db, user, root, unpack, question, library, notes, analytics):
         return {**page(rows,offset,limit),'unavailable':unavailable}
 
     @tool()
-    def read_content(kind: Literal['question','gsat','ctf','note','summary'], id: str,
+    def read_content(kind: Literal['question','gsat','ctf','term','note','summary'], id: str,
                      offset: Annotated[int,Field(ge=0)]=0, limit: Annotated[int,Field(ge=1,le=20000)]=10000) -> dict[str, Any]:
         """Read source data and answers, or a bounded segment of a note/summary/library description. No learning records are changed."""
         owner=uid()
@@ -182,7 +182,7 @@ def install(app, db, user, root, unpack, question, library, notes, analytics):
             text=result.get('body','');result['body']=text[offset:offset+limit]
             result['body_total_chars']=len(text);result['body_next_offset']=offset+limit if offset+limit<len(text) else None
             result['website']=BASE+'/#practice/'+q['subject'];return result
-        if kind in ('gsat','ctf'):
+        if kind in ('gsat','ctf','term'):
             item=library['get'](id,owner)
             if item['track']!=kind:raise ValueError('資料類型不符')
             result=library['safe'](item,owner)
@@ -279,7 +279,7 @@ def install(app, db, user, root, unpack, question, library, notes, analytics):
                 rows=c.execute(f'SELECT * FROM {table} WHERE user_id=? ORDER BY {order}',(owner,)).fetchall()
             items=[{k:r[k] for k in r.keys() if k!='user_id'} for r in rows]
         if kind=='library_progress':
-            allowed={i['id'] for track in ('gsat','ctf') for i in library['listing'](track,owner)}
+            allowed={i['id'] for track in ('gsat','ctf','term') for i in library['listing'](track,owner)}
             items=[i for i in items if i['item_id'] in allowed]
         return page(items,offset,limit)
 

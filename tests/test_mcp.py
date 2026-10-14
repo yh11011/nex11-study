@@ -80,7 +80,7 @@ def test_protocol_catalog_and_auth(mcp_client):
     assert {t['name'] for t in tools if not t['annotations']['readOnlyHint']}=={'save_learning_summary','write_note','set_note_categories','manage_note','apply_note_migration'}
     assert next(t for t in tools if t['name']=='write_note')['_meta']['securitySchemes'][0]['scopes']==['study:notes:write']
     catalog=data(call(c,'list_catalog',token='two'))
-    assert catalog['library']=={'gsat':1,'ctf':0}
+    assert catalog['library']=={'gsat':1,'ctf':0,'term':0}
     assert data(call(c,'search',{'kind':'ctf'},'two'))['items']==[]
     assert call(c,'read_content',{'kind':'ctf','id':'private-ctf'},'two')['isError']
     assert call(c,'read_attachment',{'id':'public-paper','index':1},'two')['isError']
