@@ -995,6 +995,28 @@ function SessionPage({sid, token, uid, api, updated}: {
       disabled={busy || retry} className={(index === i ? 'current ' : '') + (session.attempts.some(a => a.question_id === q.id) || hasAnswer(drafts.works[q.id]) ? 'done' : '')}
       onClick={() => setIndex(i)}>{i + 1}</button>)}</div>}
     {!reviewing && !!drafts.errors.length && <div className="notice error" role="alert">{drafts.errors[0]} 答案仍保留於本頁。</div>}
+    {!reviewing && Object.entries(drafts.conflicts).map(([qid, server]) => {
+      const number = session.questions.findIndex(q => q.id === qid) + 1;
+      const local = drafts.works[qid];
+      const showAnswer = (work: Work) => (Array.isArray(work.answer) ? work.answer.join('、') : work.answer) || '未填答';
+      return <section className="panel" role="group" aria-label={`第 ${number} 題草稿衝突`} key={qid}>
+        <h2>第 {number} 題：本機與伺服器草稿不同</h2>
+        <p>本機內容已保留。請比較後選擇，再繼續同步與交卷。</p>
+        <div className="actions">
+          {[{label: '本機', work: local}, {label: '伺服器', work: server}].map(({label, work}) => {
+            return <div key={label}><strong>{label}</strong>
+              <p style={{whiteSpace: 'pre-wrap', overflowWrap: 'anywhere'}}>答案：{showAnswer(work)}</p>
+              <p style={{whiteSpace: 'pre-wrap', overflowWrap: 'anywhere'}}>筆記：{work.note || '無'}</p>
+              <p>自信：{{sure: '確定', unsure: '不確定', guess: '猜測'}[work.confidence] || '未設定'} · 作答時間：{work.elapsed} 秒</p>
+            </div>;
+          })}
+        </div>
+        <div className="actions">
+          <button className="primary" disabled={busy || retry} onClick={() => drafts.resolve(qid, 'local')}>保留本機內容並同步</button>
+          <button className="secondary" disabled={busy || retry} onClick={() => drafts.resolve(qid, 'server')}>使用伺服器草稿</button>
+        </div>
+      </section>;
+    })}
     {current && <QuestionWork key={current.id + token + view} q={current} sid={sid} token={token} api={api}
       work={attempt ? {...attempt, revision: 0} : drafts.works[current.id]} attempt={attempt} reviewing={reviewing}
       locked={completed || busy || retry || confirm} onWork={partial => drafts.change(current.id, partial)} onAttempt={onAttempt}
@@ -1003,7 +1025,7 @@ function SessionPage({sid, token, uid, api, updated}: {
       <button className="secondary" disabled={index === 0 || busy || retry || reviewBusy || reviewError} onClick={() => move(-1)}><ArrowLeft size={16} />上一題</button>
       <span>{reviewing ? '集中檢討' : '← → 切題 · 交卷前皆可修改'}</span>
       <button className="secondary" disabled={index >= length - 1 || busy || retry || reviewBusy || reviewError} onClick={() => move(1)}>下一題<ArrowRight size={16} /></button>
-      {!reviewing && <button className="primary" disabled={!answered || busy} onClick={() => setConfirm(true)}>{retry ? '重試交卷' : '交卷'}</button>}
+      {!reviewing && <button className="primary" disabled={!answered || busy || Object.keys(drafts.conflicts).length > 0} onClick={() => setConfirm(true)}>{retry ? '重試交卷' : '交卷'}</button>}
     </div>
     {confirm && <div className="batch-overlay"><section className="panel batch-dialog" role="dialog" aria-modal="true" aria-labelledby="batch-title" tabIndex={-1}>
       <h2 id="batch-title">{retry ? '確認交卷結果' : '確認交卷'}</h2>

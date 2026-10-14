@@ -11,6 +11,7 @@ export function useSessionWork(uid: string, sid: string, api: Api) {
   const queues = useRef<Record<string, Promise<void>>>({});
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const deadlines = useRef<Record<string, number>>({});
+  const conflicts = useRef<Record<string, SessionWork>>({});
   const stopped = useRef(false);
   const alive = useRef(true);
   const [version, redraw] = useState(0);
@@ -21,27 +22,53 @@ export function useSessionWork(uid: string, sid: string, api: Api) {
     try { localStorage.setItem(key(qid), JSON.stringify(works.current[qid])); }
     catch { report('storage', '本機儲存空間不足，請保持頁面開啟並完成交卷。'); }
   };
+  const sameWork = (a: SessionWork, b: SessionWork) => JSON.stringify(a.answer) === JSON.stringify(b.answer)
+    && a.note === b.note && a.confidence === b.confidence && a.elapsed === b.elapsed;
+  const conflict = (qid: string, server: SessionWork) => {
+    conflicts.current[qid] = server;
+    report(qid, '本機與伺服器草稿不同，請選擇要保留的內容。');
+    redraw(v => v + 1);
+  };
   const save = (qid: string) => {
-    const snapshot = {...works.current[qid]};
     queues.current[qid] = (queues.current[qid] || Promise.resolve()).then(async () => {
+      if (conflicts.current[qid]) return;
+      // Read the latest work when the queue runs, including explicit conflict
+      // resolutions. Previously queued snapshots must not restore old answers.
+      const snapshot = {...works.current[qid]};
       try {
-        const result = await api(`/sessions/${sid}/drafts/${qid}`, {method: 'PUT', body: JSON.stringify({...snapshot, revision: works.current[qid].revision})});
+        const result = await api(`/sessions/${sid}/drafts/${qid}`, {method: 'PUT', body: JSON.stringify(snapshot)});
         works.current[qid].revision = result.revision;
         persist(qid);
         report(qid, '');
-      } catch (error) { report(qid, `答案尚未同步：${(error as Error).message}`); }
+      } catch (error) {
+        report(qid, `答案尚未同步：${(error as Error).message}`);
+        if ((error as Error & {status?: number}).status === 409) {
+          try {
+            const source: Source = await api(`/sessions/${sid}`);
+            const server = source.drafts[qid];
+            if (server) conflict(qid, server);
+          } catch { /* Keep local work and the save error when offline. */ }
+        }
+      }
     });
     return queues.current[qid];
   };
   const initialize = (source: Source) => {
     works.current = {};
+    conflicts.current = {};
+    setErrors({});
     for (const q of source.questions) {
       if (source.attempts.some(a => a.question_id === q.id)) continue;
       const server = source.drafts[q.id];
       let local: SessionWork | undefined;
       try { local = JSON.parse(localStorage.getItem(key(q.id)) || 'null') || undefined; } catch {}
       if (local && (!Array.isArray(local.answer) && typeof local.answer !== 'string')) local = undefined;
-      works.current[q.id] = (local && (!server || local.revision >= server.revision) ? local : server) || {answer: q.kind === 'written' ? '' : [], note: '', confidence: '', elapsed: 0, revision: 0};
+      if (local && server && local.revision !== server.revision && !sameWork(local, server)) {
+        works.current[q.id] = local;
+        conflict(q.id, server);
+      } else {
+        works.current[q.id] = (local && (!server || local.revision === server.revision) ? local : server) || {answer: q.kind === 'written' ? '' : [], note: '', confidence: '', elapsed: 0, revision: 0};
+      }
     }
     redraw(v => v + 1);
   };
@@ -72,7 +99,18 @@ export function useSessionWork(uid: string, sid: string, api: Api) {
       void save(qid);
     }
     await Promise.all(Object.values(queues.current));
+    if (Object.keys(conflicts.current).length) throw new Error('請先處理草稿衝突，再交卷。');
     return structuredClone(works.current);
+  };
+  const resolve = (qid: string, choice: 'local' | 'server') => {
+    const server = conflicts.current[qid];
+    if (!server || stopped.current) return;
+    works.current[qid] = {...(choice === 'local' ? works.current[qid] : server), revision: server.revision};
+    delete conflicts.current[qid];
+    report(qid, '');
+    persist(qid);
+    redraw(v => v + 1);
+    if (choice === 'local') void save(qid);
   };
   const clear = (source: Source) => {
     stopped.current = true;
@@ -92,5 +130,5 @@ export function useSessionWork(uid: string, sid: string, api: Api) {
       }
     };
   }, []);
-  return {works: works.current, version, initialize, change, freeze, clear, errors: Object.values(errors).filter(Boolean), resume: () => {stopped.current = false;}};
+  return {works: works.current, version, initialize, change, freeze, clear, conflicts: conflicts.current, resolve, errors: Object.values(errors).filter(Boolean), resume: () => {stopped.current = false;}};
 }

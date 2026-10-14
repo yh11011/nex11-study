@@ -236,3 +236,92 @@ test('answer edits advance a timer-only save without later ticks delaying it', a
   await page.clock.runFor(16000);
   await expect.poll(() => saves.length).toBe(3);
 });
+
+test('lost draft response preserves newer local edits after reload and resolves explicitly', async ({page}) => {
+  await page.clock.install();
+  await page.clock.pauseAt(new Date());
+  const session = await start(page, 'draft-lost-response');
+  const q = session.questions[0];
+  const url = `**/api/sessions/${session.id}/drafts/${q.id}`;
+  let writes = 0;
+  await page.route(url, async route => {
+    if (++writes === 1) await route.fetch(); // Save A, but lose the acknowledgement.
+    await route.abort('failed');
+  });
+  await page.locator('.option').first().click();
+  await page.clock.runFor(650);
+  await expect(page.getByRole('alert')).toContainText('答案尚未同步');
+  await page.locator('.option').nth(1).click(); // B exists only locally.
+  await page.reload();
+  await expect(page.locator('.option').nth(1)).toHaveAttribute('aria-checked', 'true');
+  const conflict = page.getByRole('group', {name: '第 1 題草稿衝突'});
+  await expect(conflict).toContainText('本機與伺服器草稿不同');
+  await expect(page.getByRole('button', {name: '交卷', exact: true})).toBeDisabled();
+  await page.unroute(url);
+  const saved = page.waitForResponse(r => r.url().endsWith(`/drafts/${q.id}`) && r.request().method() === 'PUT' && r.status() === 200);
+  await conflict.getByRole('button', {name: '保留本機內容並同步'}).click();
+  expect((await saved).request().postDataJSON().answer).toEqual([q.options[1]]);
+  await expect(conflict).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.option').nth(1)).toHaveAttribute('aria-checked', 'true');
+  await handIn(page);
+});
+
+test('another device update blocks background overwrites and can be loaded on mobile', async ({page}) => {
+  await page.clock.install();
+  await page.clock.pauseAt(new Date());
+  const session = await start(page, 'draft-other-device');
+  const q = session.questions[0];
+  const token = await page.evaluate(() => localStorage.getItem('study_token'));
+  const headers = {Authorization: `Bearer ${token}`};
+  const path = `/study/api/sessions/${session.id}/drafts/${q.id}`;
+  const remote = {answer: [q.options[2]], note: '另一裝置的解題筆記', confidence: 'sure', elapsed: 12, revision: 0};
+  expect((await page.request.put(path, {headers, data: remote})).status()).toBe(200);
+  await page.locator('.option').nth(1).click();
+  await page.clock.runFor(650); // Revision 0 cannot overwrite revision 1.
+  const conflict = page.getByRole('group', {name: '第 1 題草稿衝突'});
+  await expect(conflict).toBeVisible();
+  await expect(conflict).toContainText(remote.note);
+  await page.locator('.option').first().click(); // Editing is still possible locally.
+  await page.clock.runFor(20000);
+  const source = await (await page.request.get(`/study/api/sessions/${session.id}`, {headers})).json();
+  expect(source.drafts[q.id].answer).toEqual(remote.answer);
+  expect(source.drafts[q.id].revision).toBe(1);
+  await page.setViewportSize({width: 390, height: 844});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.screenshot({path: 'test-results/draft-conflict-mobile.png', fullPage: true});
+  // A second update while the comparison is open must still be protected by
+  // the server revision check when the user chooses their local answer.
+  const newer = {...remote, answer: [q.options[3]], note: '比較期間再次更新', revision: 1};
+  expect((await page.request.put(path, {headers, data: newer})).status()).toBe(200);
+  await conflict.getByRole('button', {name: '保留本機內容並同步'}).click();
+  await expect(conflict).toContainText(newer.note);
+  await expect(page.locator('.option').first()).toHaveAttribute('aria-checked', 'true');
+  const latest = await (await page.request.get(`/study/api/sessions/${session.id}`, {headers})).json();
+  expect(latest.drafts[q.id].answer).toEqual(newer.answer);
+  expect(latest.drafts[q.id].revision).toBe(2);
+  await conflict.getByRole('button', {name: '使用伺服器草稿'}).click();
+  await expect(page.locator('.option').nth(3)).toHaveAttribute('aria-checked', 'true');
+  await expect(conflict).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.option').nth(3)).toHaveAttribute('aria-checked', 'true');
+  await page.locator('summary').click();
+  await expect(page.getByPlaceholder('記下思路，或卡住的地方…')).toHaveValue(newer.note);
+});
+
+test('an acknowledged identical draft reloads without a conflict after a lost response', async ({page}) => {
+  await page.clock.install();
+  await page.clock.pauseAt(new Date());
+  const session = await start(page, 'draft-identical');
+  const q = session.questions[0];
+  await page.route(`**/api/sessions/${session.id}/drafts/${q.id}`, async route => {
+    await route.fetch();
+    await route.abort('failed');
+  });
+  await page.locator('.option').first().click();
+  await page.clock.runFor(650);
+  await expect(page.getByRole('alert')).toContainText('答案尚未同步');
+  await page.reload();
+  await expect(page.locator('.option').first()).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('group', {name: '第 1 題草稿衝突'})).toHaveCount(0);
+});
