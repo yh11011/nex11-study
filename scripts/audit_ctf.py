@@ -13,8 +13,18 @@ HANDOUTS={
 }
 INLINE={'csaw2025-crypto-obligatory-rsa','csaw2025-osint-star-scream','nyu-2021q-msc-weak_password','nyu-2019f-msc-alive','nyu-2018f-msc-leaked_flag'}
 VERIFIED={'csaw2025-web-smolder-alexandria','csaw2025-crypto-oracle-down'}
+PROMPTS={
+ 'csaw2025-crypto-manual-distress-signal':'通訊系統發出混淆後的求救訊號。開啟隔離環境中的頁面，分析畫面提示與 /send 回應中的類 TLS 記錄；找出隱藏資訊並提交旗標。此題需互動服務，不需要參賽附件。',
+ 'csaw2025-misc-galaxy':'與隔離環境中的 Galaxy 終端互動。輸入會經過字元映射與清理，輸出也會遮蔽部分內容；研究可用語法，設法觀察隱藏字串並提交旗標。',
+ 'csaw2025-osint-bank-takeover':'銀行帳戶的登入頁提供「忘記密碼」流程。開啟隔離網站，根據頁面問題蒐集公開線索，完成帳戶找回並取得旗標。',
+ 'csaw2025-rev-whitespace-compiler':'分析提供的 whitespace compiler、輸入檔與轉換工具，理解空白字元程式的執行流程，還原題目中的旗標。此題以離線附件為主。',
+ 'nyu-2018q-rev-a_walk_through_x86_part_1':'分析提供的 stage-1 組語與 stage-2 二進位，在隔離服務中逐步完成 x86 逆向練習並提交旗標。',
+ 'nyu-2014f-pwn-kernel':'這是一題 Linux kernel 本機利用題。研究附帶的核心模組原始碼與解題資料，在獨立虛擬機中建立可重現環境後尋找利用方式。',
+}
 def audit(items,private):
     generated=private/'generated';generated.mkdir(exist_ok=True)
+    verification_path=private/'ctf-service-verification.json'
+    service_results=json.loads(verification_path.read_text()) if verification_path.exists() else {}
     for item in items:
         folder=private/item['source_path'];issues=[]
         if item['collection']=='NYU CTF Bench':
@@ -32,6 +42,8 @@ def audit(items,private):
                 if p.is_file() and not p.is_symlink():
                     if not any(a['path']==str(p.relative_to(private)) for a in item['assets']):item['assets'].append({'name':Path(name).name,'path':str(p.relative_to(private)),'visibility':'owner','size':p.stat().st_size})
                 else:issues.append('缺少參賽附件：'+name)
+        if item['id'] in PROMPTS:
+            item['description']=PROMPTS[item['id']]
         if item['id']=='csaw2025-crypto-obligatory-rsa':
             vals={k:int(v) for k,v in re.findall(r'(?m)^(n1|n2|d1|d2|e)\s*=\s*(\d+)',item['description'])}
             assert set(vals)=={'n1','n2','d1','d2','e'},'RSA public parameters changed'
@@ -73,7 +85,22 @@ def audit(items,private):
         if item['id']=='csaw2025-osint-star-scream':
             item['material_note']='純文字 OSINT 謎題，題幹已包含線索與旗標格式，不需要附件。'
         elif not item['assets'] and item['id'] in INLINE:item['material_note']='純文字題，題幹已提供作答所需資訊，不需要下載附件。'
-        if item['id'] in VERIFIED and not issues:
+        verified=service_results.get(item['id'],{})
+        if verified.get('status')=='verified':
+            issues=[issue for issue in issues if not issue.startswith('互動服務尚未在隔離環境驗證')]
+            item['runtime_status']=f"已實測服務埠 {verified['port']}；映像摘要已固定。"
+            suggested=19000+sum(ord(c) for c in item['id'])%900
+            item['sandbox_guide']=f"在伺服器 SSH 終端執行：\npython3 /home/ubuntu/nex11/study/sandbox/run_verified.py {item['id']} --port {suggested}\n\n在自己的電腦另開終端：\nssh -N -L {suggested}:127.0.0.1:{suggested} <你的 SSH 主機別名>\n\n"+('瀏覽器開啟 ' if item['subject'] in ('web','misc') else '連線：nc ')+f"127.0.0.1:{suggested}"
+            digests=([service['digest'] for service in verified['services']]
+                     if verified.get('kind')=='compose' else [verified['digest']])
+            item['verification']=(f"已啟動 {len(digests)} 個固定摘要映像，確認容器內 TCP {verified['port']} 處於 LISTEN；"
+                                  +('多服務題亦完成 HTTP 回應測試；' if verified.get('kind')=='compose' else '')
+                                  +'啟動器會再次核對映像摘要。')
+            if not issues:
+                item['readiness']='setup';item['readiness_label']='需先啟動已驗證環境'
+            else:
+                item['readiness']='blocked';item['readiness_label']='尚未可作答'
+        elif item['id'] in VERIFIED and not issues:
             item['readiness']='setup';item['readiness_label']='需先啟動已驗證沙盒'
             item['material_note']=item.get('material_note','')+'此題需 SSH 啟動沙盒後才能互動；本站沒有正在運行的公網題目服務。'
         elif issues:item['readiness']='blocked';item['readiness_label']='尚未可作答'
