@@ -439,3 +439,98 @@ test('a frozen submission can retry after another device changes the draft', asy
   await page.getByRole('button', {name: '查看全部已答題', exact: true}).click();
   await expect(page.locator('.option').nth(1)).toHaveAttribute('aria-checked', 'true');
 });
+
+test('unavailable local writes allow hand-in and preserve an identical retry in memory', async ({page}) => {
+  await page.clock.install();
+  await page.clock.pauseAt(new Date());
+  await start(page, 'submission-storage-full');
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    (window as any).restoreStorageWrites = () => {Storage.prototype.setItem = original;};
+    Storage.prototype.setItem = function(key, value) {
+      if (key.startsWith('study_draft:') || key.startsWith('study_submission:')) throw new DOMException('Storage full', 'QuotaExceededError');
+      original.call(this, key, value);
+    };
+  });
+  const submissions: any[] = [];
+  await page.route('**/api/sessions/*/submit', async route => {
+    submissions.push(route.request().postDataJSON());
+    if (submissions.length === 1) await route.abort('failed');
+    else await route.continue();
+  });
+  await page.locator('.option').nth(1).click();
+  await expect(page.getByRole('alert')).toContainText('本機儲存');
+  await page.getByRole('button', {name: '交卷', exact: true}).click();
+  await page.getByRole('button', {name: '確認交卷', exact: true}).click();
+  await expect(page.getByRole('dialog')).toContainText('上次交卷尚未確認成功');
+  await expect(page.getByRole('dialog')).toContainText('快照只保留於本頁');
+  await expect(page.getByRole('button', {name: '返回作答', exact: true})).toBeDisabled();
+  await page.getByRole('dialog').getByRole('button', {name: '重試交卷', exact: true}).click();
+  await expect(page.getByRole('heading', {name: '這一組，練習完成。'})).toBeVisible();
+  expect(submissions).toHaveLength(2);
+  expect(submissions[1]).toEqual(submissions[0]);
+  await page.getByRole('button', {name: '查看全部已答題', exact: true}).click();
+  await expect(page.locator('.option').nth(1)).toHaveAttribute('aria-checked', 'true');
+});
+
+test('recovered storage saves the same snapshot so retry survives reload', async ({page}) => {
+  await page.clock.install();
+  await page.clock.pauseAt(new Date());
+  await start(page, 'submission-storage-recovered');
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    (window as any).restoreStorageWrites = () => {Storage.prototype.setItem = original;};
+    Storage.prototype.setItem = function(key, value) {
+      if (key.startsWith('study_submission:')) throw new DOMException('Storage full', 'QuotaExceededError');
+      original.call(this, key, value);
+    };
+  });
+  const submissions: any[] = [];
+  await page.route('**/api/sessions/*/submit', async route => {
+    submissions.push(route.request().postDataJSON());
+    if (submissions.length < 3) await route.abort('failed');
+    else await route.continue();
+  });
+  await page.locator('.option').first().click();
+  await page.getByRole('button', {name: '交卷', exact: true}).click();
+  await page.getByRole('button', {name: '確認交卷', exact: true}).click();
+  await expect(page.getByRole('dialog')).toContainText('快照只保留於本頁');
+  await page.setViewportSize({width: 390, height: 844});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.screenshot({path: 'test-results/submission-storage-mobile.png', fullPage: true});
+  await page.evaluate(() => (window as any).restoreStorageWrites());
+  await page.getByRole('dialog').getByRole('button', {name: '重試交卷', exact: true}).click();
+  await expect.poll(() => submissions.length).toBe(2);
+  await expect(page.getByRole('dialog')).not.toContainText('快照只保留於本頁');
+  await expect(page.getByRole('dialog').getByRole('button', {name: '重試交卷', exact: true})).toBeEnabled();
+  await page.reload();
+  await expect(page.getByRole('dialog')).toContainText('上次交卷尚未確認成功');
+  await page.getByRole('dialog').getByRole('button', {name: '重試交卷', exact: true}).click();
+  await expect(page.getByRole('heading', {name: '這一組，練習完成。'})).toBeVisible();
+  expect(submissions).toHaveLength(3);
+  expect(submissions[1]).toEqual(submissions[0]);
+  expect(submissions[2]).toEqual(submissions[0]);
+});
+
+test('failed local cleanup cannot hide confirmed completion after reconciliation or reload', async ({page}) => {
+  await start(page, 'submission-cleanup-failure');
+  const blockCleanup = () => {
+    const original = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function(key) {
+      if (key.startsWith('study_submission:')) throw new DOMException('Storage unavailable', 'SecurityError');
+      original.call(this, key);
+    };
+  };
+  await page.evaluate(blockCleanup);
+  await page.addInitScript(blockCleanup);
+  await page.route('**/api/sessions/*/submit', async route => {
+    await route.fetch(); // The server transaction is complete, regardless of client cleanup.
+    await route.fulfill({status: 409, json: {detail: '此練習已交卷'}});
+  });
+  await page.locator('.option').first().click();
+  await handIn(page);
+  await page.reload();
+  await expect(page.getByRole('heading', {name: '這一組，練習完成。'})).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.summary')).toContainText('已作答 1 /');
+});

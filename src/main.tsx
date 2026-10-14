@@ -849,11 +849,24 @@ function SessionPage({sid, token, uid, api, updated}: {
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewError, setReviewError] = useState(false);
   const [retry, setRetry] = useState(false);
+  const [snapshotStored, setSnapshotStored] = useState(true);
   const submitting = useRef(false);
   const pending = useRef<{submission_id: string; answers: Record<string, Work>} | null>(null);
   const pendingKey = `study_submission:${uid}:${sid}`;
   const drafts = useSessionWork(uid, sid, api);
   const completed = !!session && (session.completed || session.attempts.length === session.questions.length);
+  const persistPending = () => {
+    if (!pending.current) return;
+    try {
+      localStorage.setItem(pendingKey, JSON.stringify(pending.current));
+      setSnapshotStored(true);
+    } catch { setSnapshotStored(false); }
+  };
+  const discardPending = () => {
+    pending.current = null;
+    setSnapshotStored(true);
+    try { localStorage.removeItem(pendingKey); } catch {}
+  };
   const load = async () => {
     try {
       const s: Session = await api('/sessions/' + sid);
@@ -862,7 +875,7 @@ function SessionPage({sid, token, uid, api, updated}: {
       const done = s.completed || s.attempts.length === s.questions.length;
       if (done) {
         drafts.clear(s);
-        localStorage.removeItem(pendingKey);
+        discardPending();
         const target = decodeURIComponent(location.hash.split('/')[2] || '');
         const ids = s.questions.filter(q => s.attempts.some(a => a.question_id === q.id)).map(q => q.id);
         if (target && ids.includes(target)) {
@@ -909,15 +922,16 @@ function SessionPage({sid, token, uid, api, updated}: {
         const works = await drafts.freeze();
         const answers = Object.fromEntries(Object.entries(works).filter(([, w]) => hasAnswer(w)));
         const snapshot = {submission_id: crypto.randomUUID(), answers};
-        // Persist before sending, so a lost response can be safely retried after reload.
-        localStorage.setItem(pendingKey, JSON.stringify(snapshot));
+        // Keep the immutable snapshot even if browser storage cannot write it.
         pending.current = snapshot;
+        persistPending();
+      } else if (!snapshotStored) {
+        persistPending();
       }
       const result = await requestWithTimeout(api, `/sessions/${sid}/submit`, {method: 'POST', body: JSON.stringify(pending.current)});
       setSession({...session, completed: true, attempts: result.attempts});
       drafts.clear(session);
-      try { localStorage.removeItem(pendingKey); } catch {}
-      pending.current = null; setRetry(false); setConfirm(false); setView('summary'); updated();
+      discardPending(); setRetry(false); setConfirm(false); setView('summary'); updated();
     } catch (e) {
       setError((e as Error).message);
       if ((e as Error & {status?: number}).status === 409) {
@@ -925,17 +939,16 @@ function SessionPage({sid, token, uid, api, updated}: {
           const latest: Session = await requestWithTimeout(api, '/sessions/' + sid);
           if (latest.completed) {
             setSession(latest); drafts.clear(latest);
-            localStorage.removeItem(pendingKey); pending.current = null;
+            discardPending();
             setRetry(false); setConfirm(false); setView('summary'); updated();
             return;
           }
           setSession(latest); drafts.initialize(latest);
-          pending.current = null; localStorage.removeItem(pendingKey);
+          discardPending();
         } catch { /* Keep the same snapshot when reconciliation is unavailable. */ }
       }
       if ([413, 422].includes((e as Error & {status?: number}).status || 0)) {
-        pending.current = null;
-        try { localStorage.removeItem(pendingKey); } catch {}
+        discardPending();
       }
       setRetry(!!pending.current);
       if (!pending.current) drafts.resume();
@@ -1033,6 +1046,7 @@ function SessionPage({sid, token, uid, api, updated}: {
       <h2 id="batch-title">{retry ? '確認交卷結果' : '確認交卷'}</h2>
       <p>已填答 {answered} 題，未填答 {missing.length} 題。交卷後答案將鎖定，未答題不計錯。</p>
       {retry && <p>上次交卷尚未確認成功，請重試同一份答案。</p>}
+      {!snapshotStored && pending.current && <p role="alert" className="error">本機無法保存交卷快照；快照只保留於本頁。請勿關閉或重新載入，確認交卷完成後再離開。</p>}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="actions">
         <button className="primary" disabled={busy} onClick={() => void handIn()}>{busy ? '交卷中…' : retry ? '重試交卷' : '確認交卷'}</button>
