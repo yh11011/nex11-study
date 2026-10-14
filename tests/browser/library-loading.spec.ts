@@ -18,6 +18,8 @@ test('GSAT initial failure offers a retry and replaces the error with the loaded
   await login(page);
   await page.goto('/study/#gsat');
   await expect(page.getByRole('alert')).toContainText('測試教材讀取失敗');
+  await page.setViewportSize({width: 390, height: 844});
+  await page.screenshot({path: 'test-results/library-gsat-error-mobile.png', fullPage: true});
   await page.getByRole('button', {name: '重新載入清單', exact: true}).click();
   await expect(page.getByRole('heading', {name: paper.title, exact: true})).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -73,6 +75,7 @@ for (const track of ['gsat', 'ctf'] as const) {
       await expect(page.getByRole('alert')).toContainText('等待逾時');
       await page.setViewportSize({width: 390, height: 844});
       await page.clock.runFor(100); // Paint the resized page while its clock is paused.
+      await page.clock.resume();
       await expect(page.getByRole('alert')).toContainText('等待逾時');
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
       await page.screenshot({path: `test-results/library-${track}-timeout-mobile.png`, fullPage: true});
