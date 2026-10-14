@@ -212,30 +212,40 @@ class Vault:
 
     def public_snapshot(self, refresh=False):
         key = (str(self.cache), self.cfg['repo'], self.cfg['branch'])
-        try:
-            cached = json.loads(self.cache.read_text())
-            if cached.get('repo') != self.cfg['repo'] or cached.get('branch') != self.cfg['branch']:
-                cached = None
-        except (OSError, ValueError):
-            cached = None
         with INDEX_STATE_LOCK:
+            # Read data and completion state together. A finished worker must
+            # not mark a response containing an older cache as up to date.
+            try:
+                cached = json.loads(self.cache.read_text())
+                if cached.get('repo') != self.cfg['repo'] or cached.get('branch') != self.cfg['branch']:
+                    cached = None
+            except (OSError, ValueError):
+                cached = None
             state = INDEX_STATE.setdefault(key, {'running': False, 'warning': ''})
-            if not state['running'] and (refresh or not cached or time.time() - cached['checked'] >= 15):
+            start_update = not state['running'] and (refresh or not cached or time.time() - cached['checked'] >= 15)
+            if start_update:
                 state['running'] = True
                 state['warning'] = ''
-                def update():
-                    try:
-                        result = self.snapshot(refresh=True)
-                        state['warning'] = result.get('warning', '') if result.get('stale') else ''
-                    except HTTPException as exc:
-                        state['warning'] = str(exc.detail)
-                    except Exception:
-                        state['warning'] = '索引更新失敗，請稍後重新同步'
-                    finally:
-                        state['running'] = False
-                threading.Thread(target=update, daemon=True).start()
             result = cached or {'repo': self.cfg['repo'], 'branch': self.cfg['branch'], 'head': '', 'records': [], 'checked': 0}
-            return {**result, 'indexing': state['running'], 'stale': bool(state['warning']), 'warning': state['warning'] or result.get('warning', '')}
+            response = {**result, 'indexing': state['running'], 'stale': bool(state['warning']), 'warning': state['warning'] or result.get('warning', '')}
+        if start_update:
+            def update():
+                warning = ''
+                try:
+                    result = self.snapshot(refresh=True)
+                    warning = result.get('warning', '') if result.get('stale') else ''
+                except HTTPException as exc:
+                    warning = str(exc.detail)
+                except Exception:
+                    warning = '索引更新失敗，請稍後重新同步'
+                finally:
+                    with INDEX_STATE_LOCK:
+                        state['warning'] = warning
+                        state['running'] = False
+            # Capture the response before starting: even an immediate refresh
+            # must leave the pre-refresh response marked for another poll.
+            threading.Thread(target=update, daemon=True).start()
+        return response
 
     def git(self, *args, input=None, binary=False):
         command = ['/usr/bin/git', '-c', 'credential.helper=!/usr/bin/gh auth git-credential',

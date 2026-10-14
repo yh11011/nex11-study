@@ -222,3 +222,34 @@ def test_legacy_filename_reads_and_explicit_root_creation(notes_config):
     assert 'A.md' not in c.remote.files
     assert c.put('/study/api/notes/A.md?vault_root=true',headers=auth('1'),json={'content':'# root note'}).status_code==200
     assert c.remote.files['A.md'].endswith('# root note')
+
+@pytest.mark.parametrize('warm_cache', [False, True])
+def test_fast_index_refresh_keeps_old_snapshot_marked_as_indexing(tmp_path, monkeypatch, warm_cache):
+    """A refresh may finish before Thread.start returns to the request."""
+    import types
+    import notes_vault
+
+    class ImmediateThread:
+        def __init__(self, target, daemon):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    monkeypatch.setattr(notes_vault, 'threading', types.SimpleNamespace(Thread=ImmediateThread))
+    remote = Remote()
+    vault = Vault(tmp_path, {'repo': 'owner/vault', 'branch': 'main'}, remote.github)
+    monkeypatch.setattr(vault, 'git_records', remote.records)
+    if warm_cache:
+        vault.snapshot()
+        remote.head = 'b' * 40
+        remote.files['notes/New.md'] = '# Newly indexed'
+
+    first = vault.public_snapshot(refresh=True)
+    # This response contains the pre-refresh data, so clients must keep polling.
+    assert first['indexing'] is True
+    assert not any(r['name'] == 'notes/New.md' for r in first['records'])
+    current = vault.public_snapshot()
+    assert current['indexing'] is False
+    assert current['head'] == remote.head
+    assert {r['name'] for r in current['records']} == set(remote.files)
