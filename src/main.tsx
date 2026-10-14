@@ -37,6 +37,7 @@ import { Library } from "./Library";
 const Notes = React.lazy(() => import("./Notes").then(m => ({default:m.Notes})));
 import { Mcp } from "./Mcp";
 import { useSessionWork, hasAnswer } from "./sessionWork";
+import { requestWithTimeout } from "./request";
 import { parseQuestion } from "./presentation";
 
 type Question = {
@@ -912,7 +913,7 @@ function SessionPage({sid, token, uid, api, updated}: {
         localStorage.setItem(pendingKey, JSON.stringify(snapshot));
         pending.current = snapshot;
       }
-      const result = await api(`/sessions/${sid}/submit`, {method: 'POST', body: JSON.stringify(pending.current)});
+      const result = await requestWithTimeout(api, `/sessions/${sid}/submit`, {method: 'POST', body: JSON.stringify(pending.current)});
       setSession({...session, completed: true, attempts: result.attempts});
       drafts.clear(session);
       try { localStorage.removeItem(pendingKey); } catch {}
@@ -921,7 +922,7 @@ function SessionPage({sid, token, uid, api, updated}: {
       setError((e as Error).message);
       if ((e as Error & {status?: number}).status === 409) {
         try {
-          const latest: Session = await api('/sessions/' + sid);
+          const latest: Session = await requestWithTimeout(api, '/sessions/' + sid);
           if (latest.completed) {
             setSession(latest); drafts.clear(latest);
             localStorage.removeItem(pendingKey); pending.current = null;

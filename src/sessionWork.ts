@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
+import {requestWithTimeout} from './request';
 
 export type SessionWork = {answer: string | string[]; note: string; confidence: string; elapsed: number; revision: number};
 type Api = (path: string, init?: RequestInit) => Promise<any>;
@@ -31,12 +32,12 @@ export function useSessionWork(uid: string, sid: string, api: Api) {
   };
   const save = (qid: string) => {
     queues.current[qid] = (queues.current[qid] || Promise.resolve()).then(async () => {
-      if (conflicts.current[qid]) return;
+      if (stopped.current || conflicts.current[qid]) return;
       // Read the latest work when the queue runs, including explicit conflict
       // resolutions. Previously queued snapshots must not restore old answers.
       const snapshot = {...works.current[qid]};
       try {
-        const result = await api(`/sessions/${sid}/drafts/${qid}`, {method: 'PUT', body: JSON.stringify(snapshot)});
+        const result = await requestWithTimeout(api, `/sessions/${sid}/drafts/${qid}`, {method: 'PUT', body: JSON.stringify(snapshot)});
         works.current[qid].revision = result.revision;
         persist(qid);
         report(qid, '');
@@ -44,7 +45,7 @@ export function useSessionWork(uid: string, sid: string, api: Api) {
         report(qid, `答案尚未同步：${(error as Error).message}`);
         if ((error as Error & {status?: number}).status === 409) {
           try {
-            const source: Source = await api(`/sessions/${sid}`);
+            const source: Source = await requestWithTimeout(api, `/sessions/${sid}`);
             const server = source.drafts[qid];
             if (server) conflict(qid, server);
           } catch { /* Keep local work and the save error when offline. */ }
@@ -96,8 +97,10 @@ export function useSessionWork(uid: string, sid: string, api: Api) {
     for (const [qid, timer] of Object.entries(timers.current)) {
       clearTimeout(timer);
       delete timers.current[qid];
-      void save(qid);
+      delete deadlines.current[qid];
     }
+    // The atomic batch contains all current answers. Only drain requests that
+    // already started; queued draft saves are unnecessary while frozen.
     await Promise.all(Object.values(queues.current));
     if (Object.keys(conflicts.current).length) throw new Error('請先處理草稿衝突，再交卷。');
     return structuredClone(works.current);

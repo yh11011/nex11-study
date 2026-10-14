@@ -325,3 +325,68 @@ test('an acknowledged identical draft reloads without a conflict after a lost re
   await expect(page.locator('.option').first()).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByRole('group', {name: '第 1 題草稿衝突'})).toHaveCount(0);
 });
+
+test('a stalled draft cannot keep hand-in frozen indefinitely', async ({page}) => {
+  await page.clock.install();
+  await page.clock.pauseAt(new Date());
+  const session = await start(page, 'draft-stalled');
+  const q = session.questions[0];
+  let started = false;
+  let draftRequests = 0;
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => {release = resolve;});
+  await page.route(`**/api/sessions/${session.id}/drafts/${q.id}`, async route => {
+    draftRequests++;
+    started = true;
+    await blocked;
+    await route.abort('failed').catch(() => {});
+  });
+  try {
+    await page.locator('.option').first().click();
+    await page.clock.runFor(650);
+    await expect.poll(() => started).toBe(true);
+    await page.locator('.option').nth(1).click();
+    await page.clock.runFor(650); // A second save queues behind the stalled one.
+    await page.getByRole('button', {name: '交卷', exact: true}).click();
+    await page.getByRole('button', {name: '確認交卷', exact: true}).click();
+    await page.clock.runFor(15000);
+    await expect(page.getByRole('heading', {name: '這一組，練習完成。'})).toBeVisible();
+    await expect(page.locator('.summary')).toContainText('已作答 1 /');
+    expect(draftRequests).toBe(1);
+    await page.getByRole('button', {name: '查看全部已答題', exact: true}).click();
+    await expect(page.locator('.option').nth(1)).toHaveAttribute('aria-checked', 'true');
+  } finally { release(); }
+});
+
+test('a stalled hand-in response times out and retries the identical submission', async ({page}) => {
+  await page.clock.install();
+  await page.clock.pauseAt(new Date());
+  await start(page, 'submission-stalled');
+  const submissions: any[] = [];
+  let received = false;
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => {release = resolve;});
+  await page.route('**/api/sessions/*/submit', async route => {
+    submissions.push(route.request().postDataJSON());
+    const response = await route.fetch();
+    if (submissions.length === 1) {
+      received = true;
+      await blocked;
+      await route.abort('failed').catch(() => {});
+    } else await route.fulfill({response});
+  });
+  try {
+    await page.locator('.option').first().click();
+    await page.getByRole('button', {name: '交卷', exact: true}).click();
+    await page.getByRole('button', {name: '確認交卷', exact: true}).click();
+    await expect.poll(() => received).toBe(true);
+    await page.clock.runFor(15000);
+    await expect(page.getByRole('dialog')).toContainText('等待逾時');
+    await expect(page.getByRole('button', {name: '返回作答', exact: true})).toBeDisabled();
+    await page.getByRole('dialog').getByRole('button', {name: '重試交卷', exact: true}).click();
+    await expect(page.getByRole('heading', {name: '這一組，練習完成。'})).toBeVisible();
+    expect(submissions).toHaveLength(2);
+    expect(submissions[1]).toEqual(submissions[0]);
+    await expect(page.locator('.summary')).toContainText('已作答 1 /');
+  } finally { release(); }
+});
