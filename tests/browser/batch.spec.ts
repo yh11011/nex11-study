@@ -390,3 +390,52 @@ test('a stalled hand-in response times out and retries the identical submission'
     await expect(page.locator('.summary')).toContainText('已作答 1 /');
   } finally { release(); }
 });
+
+test('a frozen submission can retry after another device changes the draft', async ({page}) => {
+  await page.clock.install();
+  await page.clock.pauseAt(new Date());
+  const session = await start(page, 'submission-retry-conflict');
+  const q = session.questions[0];
+  const submissions: any[] = [];
+  await page.route('**/api/sessions/*/submit', async route => {
+    submissions.push(route.request().postDataJSON());
+    if (submissions.length === 1) await route.abort('failed');
+    else await route.continue();
+  });
+  await page.locator('.option').nth(1).click();
+  await page.getByRole('button', {name: '交卷', exact: true}).click();
+  await page.getByRole('button', {name: '確認交卷', exact: true}).click();
+  await expect(page.getByRole('dialog')).toContainText('上次交卷尚未確認成功');
+  const token = await page.evaluate(() => localStorage.getItem('study_token'));
+  const headers = {Authorization: `Bearer ${token}`};
+  const draftPath = `/study/api/sessions/${session.id}/drafts/${q.id}`;
+  const latest = await (await page.request.get(`/study/api/sessions/${session.id}`, {headers})).json();
+  expect((await page.request.put(draftPath, {headers, data: {
+    answer: [q.options[0]], note: '另一裝置的新草稿', revision: latest.drafts[q.id]?.revision || 0,
+  }})).status()).toBe(200);
+  const other = session.questions.find((item: any) => item.id !== q.id && item.kind === 'single');
+  expect((await page.request.put(`/study/api/sessions/${session.id}/drafts/${other.id}`, {headers, data: {
+    answer: [other.options[0]], revision: 0,
+  }})).status()).toBe(200);
+  await page.reload();
+  await expect(page.getByRole('dialog')).toContainText('上次交卷尚未確認成功');
+  await expect(page.getByRole('dialog')).toContainText('已填答 1 題');
+  await expect(page.locator('.option').nth(1)).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('group', {name: '第 1 題草稿衝突'})).toHaveCount(0);
+  await page.screenshot({path: 'test-results/submission-retry-snapshot.png', fullPage: true});
+  // Reconnection must not save drafts while a frozen submission awaits retry.
+  let draftWrites = 0;
+  await page.route(`**/api/sessions/${session.id}/drafts/*`, async route => {
+    draftWrites++;
+    await route.continue();
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.clock.runFor(20000);
+  await page.getByRole('dialog').getByRole('button', {name: '重試交卷', exact: true}).click();
+  await expect(page.getByRole('heading', {name: '這一組，練習完成。'})).toBeVisible();
+  expect(draftWrites).toBe(0);
+  expect(submissions).toHaveLength(2);
+  expect(submissions[1]).toEqual(submissions[0]);
+  await page.getByRole('button', {name: '查看全部已答題', exact: true}).click();
+  await expect(page.locator('.option').nth(1)).toHaveAttribute('aria-checked', 'true');
+});

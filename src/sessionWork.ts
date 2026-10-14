@@ -92,13 +92,16 @@ export function useSessionWork(uid: string, sid: string, api: Api) {
       }, delay);
     }
   };
-  const freeze = async () => {
+  const pause = () => {
     stopped.current = true;
     for (const [qid, timer] of Object.entries(timers.current)) {
       clearTimeout(timer);
       delete timers.current[qid];
       delete deadlines.current[qid];
     }
+  };
+  const freeze = async () => {
+    pause();
     // The atomic batch contains all current answers. Only drain requests that
     // already started; queued draft saves are unnecessary while frozen.
     await Promise.all(Object.values(queues.current));
@@ -116,8 +119,7 @@ export function useSessionWork(uid: string, sid: string, api: Api) {
     if (choice === 'local') void save(qid);
   };
   const clear = (source: Source) => {
-    stopped.current = true;
-    for (const timer of Object.values(timers.current)) clearTimeout(timer);
+    pause();
     for (const q of source.questions) { try { localStorage.removeItem(key(q.id)); } catch {} }
   };
   useEffect(() => {
@@ -133,5 +135,5 @@ export function useSessionWork(uid: string, sid: string, api: Api) {
       }
     };
   }, []);
-  return {works: works.current, version, initialize, change, freeze, clear, conflicts: conflicts.current, resolve, errors: Object.values(errors).filter(Boolean), resume: () => {stopped.current = false;}};
+  return {works: works.current, version, initialize, change, pause, freeze, clear, conflicts: conflicts.current, resolve, errors: Object.values(errors).filter(Boolean), resume: () => {stopped.current = false;}};
 }

@@ -871,7 +871,7 @@ function SessionPage({sid, token, uid, api, updated}: {
         } else setView('summary');
       } else {
         try { pending.current = JSON.parse(localStorage.getItem(pendingKey) || 'null'); } catch {}
-        if (pending.current) { setRetry(true); setConfirm(true); }
+        if (pending.current) { drafts.pause(); setRetry(true); setConfirm(true); }
         const target = decodeURIComponent(location.hash.split('/')[2] || s.cursor || '');
         const i = target ? s.questions.findIndex(q => q.id === target)
           : s.questions.findIndex(q => !s.attempts.some(a => a.question_id === q.id));
@@ -905,8 +905,9 @@ function SessionPage({sid, token, uid, api, updated}: {
     if (!session || submitting.current) return;
     submitting.current = true; setBusy(true); setError('');
     try {
-      const works = await drafts.freeze();
+      // A retry uses its immutable snapshot, independent of newer drafts.
       if (!pending.current) {
+        const works = await drafts.freeze();
         const answers = Object.fromEntries(Object.entries(works).filter(([, w]) => hasAnswer(w)));
         const snapshot = {submission_id: crypto.randomUUID(), answers};
         // Persist before sending, so a lost response can be safely retried after reload.
@@ -959,8 +960,9 @@ function SessionPage({sid, token, uid, api, updated}: {
     return () => { window.removeEventListener('keydown', handle); previous?.focus(); };
   }, [confirm, busy, retry]);
   if (!session) return error ? <div role="alert">{error}<button onClick={() => void load()}>重新載入</button></div> : <div className="loading">正在準備你的練習…</div>;
-  const answered = session.questions.filter(q => session.attempts.some(a => a.question_id === q.id) || hasAnswer(drafts.works[q.id])).length;
-  const missing = session.questions.filter(q => !session.attempts.some(a => a.question_id === q.id) && !hasAnswer(drafts.works[q.id]));
+  const shownWorks = retry && pending.current ? pending.current.answers : drafts.works;
+  const answered = session.questions.filter(q => session.attempts.some(a => a.question_id === q.id) || hasAnswer(shownWorks[q.id])).length;
+  const missing = session.questions.filter(q => !session.attempts.some(a => a.question_id === q.id) && !hasAnswer(shownWorks[q.id]));
   if (view === 'summary') {
     const autos = session.attempts.filter(a => a.method === 'auto');
     const unanswered = session.questions.filter(q => !session.attempts.some(a => a.question_id === q.id));
@@ -993,10 +995,10 @@ function SessionPage({sid, token, uid, api, updated}: {
     <div className="progress-meta"><span>{length ? `第 ${index + 1} / ${length} 題` : '沒有需要檢討的題目'}</span><span>{reviewing ? '← → 切換檢討題目' : `已填答 ${answered} / ${session.questions.length} 題`}</span></div>
     <div className="progress-track"><span style={{width: `${answered / session.questions.length * 100}%`}} /></div>
     {!reviewing && <div className="question-nav">{session.questions.map((q, i) => <button key={q.id} title={`第 ${i + 1} 題`} aria-label={`前往第 ${i + 1} 題`} aria-current={index === i ? 'step' : undefined}
-      disabled={busy || retry} className={(index === i ? 'current ' : '') + (session.attempts.some(a => a.question_id === q.id) || hasAnswer(drafts.works[q.id]) ? 'done' : '')}
+      disabled={busy || retry} className={(index === i ? 'current ' : '') + (session.attempts.some(a => a.question_id === q.id) || hasAnswer(shownWorks[q.id]) ? 'done' : '')}
       onClick={() => setIndex(i)}>{i + 1}</button>)}</div>}
-    {!reviewing && !!drafts.errors.length && <div className="notice error" role="alert">{drafts.errors[0]} 答案仍保留於本頁。</div>}
-    {!reviewing && Object.entries(drafts.conflicts).map(([qid, server]) => {
+    {!reviewing && !retry && !!drafts.errors.length && <div className="notice error" role="alert">{drafts.errors[0]} 答案仍保留於本頁。</div>}
+    {!reviewing && !retry && Object.entries(drafts.conflicts).map(([qid, server]) => {
       const number = session.questions.findIndex(q => q.id === qid) + 1;
       const local = drafts.works[qid];
       const showAnswer = (work: Work) => (Array.isArray(work.answer) ? work.answer.join('、') : work.answer) || '未填答';
@@ -1019,14 +1021,14 @@ function SessionPage({sid, token, uid, api, updated}: {
       </section>;
     })}
     {current && <QuestionWork key={current.id + token + view} q={current} sid={sid} token={token} api={api}
-      work={attempt ? {...attempt, revision: 0} : drafts.works[current.id]} attempt={attempt} reviewing={reviewing}
+      work={attempt ? {...attempt, revision: 0} : shownWorks[current.id]} attempt={attempt} reviewing={reviewing}
       locked={completed || busy || retry || confirm} onWork={partial => drafts.change(current.id, partial)} onAttempt={onAttempt}
       onMove={move} onReviewBusy={setReviewBusy} onReviewError={setReviewError} />}
     <div className="question-bottom batch-toolbar">
       <button className="secondary" disabled={index === 0 || busy || retry || reviewBusy || reviewError} onClick={() => move(-1)}><ArrowLeft size={16} />上一題</button>
       <span>{reviewing ? '集中檢討' : '← → 切題 · 交卷前皆可修改'}</span>
       <button className="secondary" disabled={index >= length - 1 || busy || retry || reviewBusy || reviewError} onClick={() => move(1)}>下一題<ArrowRight size={16} /></button>
-      {!reviewing && <button className="primary" disabled={!answered || busy || Object.keys(drafts.conflicts).length > 0} onClick={() => setConfirm(true)}>{retry ? '重試交卷' : '交卷'}</button>}
+      {!reviewing && <button className="primary" disabled={!answered || busy || (!retry && Object.keys(drafts.conflicts).length > 0)} onClick={() => setConfirm(true)}>{retry ? '重試交卷' : '交卷'}</button>}
     </div>
     {confirm && <div className="batch-overlay"><section className="panel batch-dialog" role="dialog" aria-modal="true" aria-labelledby="batch-title" tabIndex={-1}>
       <h2 id="batch-title">{retry ? '確認交卷結果' : '確認交卷'}</h2>
