@@ -1,11 +1,11 @@
 import React,{useEffect,useState} from 'react';
 import type {Item} from './Library';
-type Props={items:Item[];error:string;reload:()=>Promise<void>;renderDetail:(item:Item,close:()=>void)=>React.ReactNode};
+type Props={items:Item[];error:string;loading:boolean;reload:()=>Promise<void>;renderDetail:(item:Item,close:()=>void)=>React.ReactNode};
 const modeLabels:Record<string,string>={offline:'離線分析',service:'互動服務','vm-required':'獨立 VM'};
 const completed=(i:Item)=>Boolean(i.progress?.solved||i.progress?.status==='done');
 const difficultyLabel=(i:Item)=>(i.difficulty?.label||'待評級')+(i.difficulty?.basis==='points'?'（估計）':'');
-export function CtfSeries({items,error,reload,renderDetail}:Props){
- const [series,setSeries]=useState(''),[selected,setSelected]=useState(''),[query,setQuery]=useState(''),[readiness,setReadiness]=useState('ready'),[mode,setMode]=useState(''),[notice,setNotice]=useState('');
+export function CtfSeries({items,error,loading,reload,renderDetail}:Props){
+ const [series,setSeries]=useState(''),[selected,setSelected]=useState(''),[query,setQuery]=useState(''),[readiness,setReadiness]=useState('ready'),[mode,setMode]=useState('');
  const groups=[...new Set(items.map(i=>i.series?.id||i.subject))].map(id=>{
   const questions=items.filter(i=>(i.series?.id||i.subject)===id).sort((a,b)=>(a.series_position||999)-(b.series_position||999)||a.id.localeCompare(b.id));
   const meta=questions[0].series;
@@ -19,13 +19,13 @@ export function CtfSeries({items,error,reload,renderDetail}:Props){
  const previousQuestion=group&&questionIndex>0?group.questions[questionIndex-1]:undefined;
  const nextQuestion=group&&questionIndex>=0&&questionIndex<group.questions.length-1?group.questions[questionIndex+1]:undefined;
  useEffect(()=>{if(selected)window.scrollTo({top:0,behavior:'smooth'})},[selected]);
- async function back(){setSelected('');try{await reload()}catch(e){setNotice((e as Error).message)}}
+ async function back(){setSelected('');await reload()}
  function openSeries(id:string){if(query&&groups.find(g=>g.id===id)?.title.includes(query))setQuery('');setSeries(id);setSelected('');setMode('');setReadiness('ready')}
  return <><div className="page-heading"><div><div className="eyebrow">CTF · LEARNING SERIES</div><h1>{group?.title||'CTF 系列練習'}</h1><p>{group?.description||'先選一個主題，再沿著由易到難的順序練習。'}</p></div></div>
- {(error||notice)&&<p role="alert">{error||notice}</p>}
- {!items.length&&!error&&<p className="library-panel">CTF 題庫目前限 YH 個人帳號使用。</p>}
+ {loading&&<p role="status">正在載入教材清單…</p>}{error&&<div role="alert"><p>{error}</p><button className="secondary" disabled={loading} onClick={()=>void reload()}>重新載入清單</button></div>}
+ {!items.length&&!error&&!loading&&<p className="library-panel">CTF 題庫目前限 YH 個人帳號使用。</p>}
  {items.length>0&&<>
- <div className="series-breadcrumb"><button onClick={()=>{setSeries('');setSelected('');setQuery('');reload().catch(e=>setNotice(e.message))}}>全部系列</button>{group&&<><span>／</span><button onClick={back}>{group.title}</button></>}{question&&<span>／ {question.title}</span>}</div>
+ <div className="series-breadcrumb"><button disabled={loading} onClick={()=>{setSeries('');setSelected('');setQuery('');void reload()}}>全部系列</button>{group&&<><span>／</span><button disabled={loading} onClick={back}>{group.title}</button></>}{question&&<span>／ {question.title}</span>}</div>
  {!question&&<div className="library-filters"><input aria-label="搜尋題目或年度" placeholder="搜尋題名、年度或賽事" value={query} onChange={e=>setQuery(e.target.value)}/>{group&&<><select aria-label="作答條件" value={readiness} onChange={e=>setReadiness(e.target.value)}><option value="ready">資料備齊，可開始分析</option><option value="setup">需先啟動已驗證沙盒</option><option value="blocked">尚未可作答</option><option value="all">全部（含未就緒題目）</option></select><select aria-label="環境需求" value={mode} onChange={e=>setMode(e.target.value)}><option value="">所有環境需求</option>{Object.entries(modeLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></>}</div>}
  {!group?<><div className="series-grid">{groups.filter(g=>!query||g.questions.some(matches)||g.title.includes(query)).map(g=>{
   const ready=g.questions.filter(i=>i.readiness==='ready').length,done=g.questions.filter(completed).length,setup=g.questions.filter(i=>i.readiness==='setup').length;

@@ -1,16 +1,31 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import { CtfSeries } from './CtfSeries';
+import {requestWithTimeout} from './request';
 type Api=(path:string,init?:RequestInit)=>Promise<any>;
 export type Item={id:string;title:string;subject:string;year:number;description:string;collection?:string;event?:string;mode?:string;runtime_status?:string;sandbox_guide?:string;rights:string;source_url:string;can_grade:boolean;series?:{id:string;title:string;description:string;order:number};difficulty?:{rank:number;label:string;basis:string;explanation:string};series_position?:number;readiness?:'ready'|'setup'|'blocked';readiness_label?:string;blockers?:string[];material_note?:string;verification?:string;assets:{index:number;name:string;visibility:string}[];progress?:{status:string;note:string;minutes:number;solved:number;revealed:number}};
 export function Library({track,api,token}:{track:'gsat'|'ctf';api:Api;token:string}){
- const [items,setItems]=useState<Item[]>([]),[query,setQuery]=useState(''),[subject,setSubject]=useState(''),[selected,setSelected]=useState<Item|null>(null),[error,setError]=useState('');
- useEffect(()=>{let alive=true;setSelected(null);setError('');setSubject('');setQuery('');api('/library?track='+track).then(v=>alive&&setItems(v)).catch(e=>alive&&setError(e.message));return()=>{alive=false}},[track,token]);
- if(track==='ctf')return <CtfSeries items={items} error={error} reload={()=>api('/library?track=ctf').then(setItems)} renderDetail={(item,close)=><LibraryDetail key={item.id} item={item} api={api} token={token} close={close}/>}/>;
+ const [items,setItems]=useState<Item[]>([]),[query,setQuery]=useState(''),[subject,setSubject]=useState(''),[selected,setSelected]=useState<Item|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
+ const requestVersion=useRef(0);
+ async function reload(){
+  const version=++requestVersion.current;
+  setLoading(true);setError('');
+  try{
+   const rows=await requestWithTimeout(api,'/library?track='+track);
+   if(version===requestVersion.current)setItems(rows);
+  }catch(e){if(version===requestVersion.current)setError((e as Error).message)}
+  finally{if(version===requestVersion.current)setLoading(false)}
+ }
+ useEffect(()=>{
+  setSelected(null);setItems([]);setSubject('');setQuery('');void reload();
+  return()=>{requestVersion.current++};
+ },[track,token]);
+ if(track==='ctf')return <CtfSeries items={items} error={error} loading={loading} reload={reload} renderDetail={(item,close)=><LibraryDetail key={item.id} item={item} api={api} token={token} close={close}/>}/>;
  const filtered=items.filter(i=>(!subject||i.subject===subject)&&`${i.title} ${i.year}`.includes(query));
  return <><div className="page-heading"><div><div className="eyebrow">GSAT · OFFICIAL PAPERS</div><h1>學測歷屆原卷</h1><p>111–115 學年度 · 官方完整 PDF · 整卷練習與自評</p></div></div>
- {error&&<p role="alert">{error}</p>}
+ {loading&&<p role="status">正在載入教材清單…</p>}{error&&<div role="alert"><p>{error}</p><button className="secondary" disabled={loading} onClick={()=>void reload()}>重新載入清單</button></div>}
  <div className="library-filters"><input aria-label="搜尋題目或年度" placeholder="搜尋科目或年度" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="分類" value={subject} onChange={e=>setSubject(e.target.value)}><option value="">所有科目</option>{[...new Set(items.map(i=>i.subject))].sort().map(s=><option key={s}>{s}</option>)}</select><span>{filtered.length} / {items.length} 份</span></div>
- {selected?<LibraryDetail key={selected.id} item={selected} api={api} token={token} close={()=>{setSelected(null);api('/library?track=gsat').then(setItems).catch(e=>setError(e.message))}}/>:<div className="subject-grid">{filtered.map(i=><button className="subject-card" key={i.id} onClick={()=>setSelected(i)}><span className="subject-en">大考中心 · {i.year}</span><h3>{i.title}</h3><p>{i.subject}</p><div className="card-footer"><span>{i.assets.length} 個附件</span><span>開始 →</span></div></button>)}</div>}</>;
+ {!loading&&!error&&!selected&&filtered.length===0&&<p>目前沒有符合條件的學測原卷。</p>}
+ {selected?<LibraryDetail key={selected.id} item={selected} api={api} token={token} close={()=>{setSelected(null);void reload()}}/>:<div className="subject-grid">{filtered.map(i=><button className="subject-card" key={i.id} onClick={()=>setSelected(i)}><span className="subject-en">大考中心 · {i.year}</span><h3>{i.title}</h3><p>{i.subject}</p><div className="card-footer"><span>{i.assets.length} 個附件</span><span>開始 →</span></div></button>)}</div>}</>;
 }
 
 function LibraryDetail({item,api,token,close}:{item:Item;api:Api;token:string;close:()=>void}){
