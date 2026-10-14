@@ -7,10 +7,12 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel,Field
 from jose import jwt
 
-class Progress(BaseModel):
+class ProgressValues(BaseModel):
     status: Literal['new','working','done']='working'
     note: str=Field(default='',max_length=20000)
     minutes: int=Field(default=0,ge=0,le=100000)
+class Progress(ProgressValues):
+    base: ProgressValues | None = None
 class Flag(BaseModel):
     flag: str=Field(min_length=1,max_length=2000)
 
@@ -75,6 +77,19 @@ def install(app,db,user,root):
     def save(iid:str,body:Progress,uid=Depends(user)):
         get(iid,uid)
         with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            current=c.execute('SELECT status,note,minutes FROM library_progress WHERE user_id=? AND item_id=?',(uid,iid)).fetchone()
+            values=body.model_dump(exclude={'base'})
+            if 'base' in body.model_fields_set:
+                actual=dict(current) if current else None
+                # Flag attempts and solution views can create an empty progress
+                # row without changing the user's editable progress fields.
+                empty={'status':'new','note':'','minutes':0}
+                expected=body.base.model_dump() if body.base else None
+                matches=actual==expected or (expected is None and actual==empty)
+                if not matches:
+                    if actual==values:return {'saved':True}
+                    raise HTTPException(409,'進度已在另一個頁面更新，請比較後選擇要保留的內容。')
             ensure(c,uid,iid)
             c.execute('UPDATE library_progress SET status=?,note=?,minutes=?,updated=? WHERE user_id=? AND item_id=?',(body.status,body.note,body.minutes,time.time(),uid,iid))
         return {'saved':True}

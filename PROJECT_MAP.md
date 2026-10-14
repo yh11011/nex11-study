@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | 作答、題目、紀錄及登入 API | `app.py` | `tests/test_api.py`、`tests/test_batch_submission.py` | pytest tests/test_api.py tests/test_batch_submission.py |
 | 前端主流程與整組交卷／檢討 | `src/main.tsx` | `src/sessionWork.ts`（跨題答案與同步佇列）、`src/request.ts`（JSON 回應解析／互動請求逾時）、`src/style.css`、`src/MathText.tsx`（分段／延後載入與失敗備援）、`src/FormulaText.tsx`（KaTeX 排版） | npm run build；tests/browser/batch.spec.ts、tests/browser/math.spec.ts、tests/browser/api-response.spec.ts |
-| 教材與進度 | `library.py` | `src/Library.tsx`、`tests/test_library.py` | tests/test_library.py；tests/browser/library-loading.spec.ts |
+| 教材與進度 | `library.py` | `src/Library.tsx`、`tests/test_library.py` | tests/test_library.py；tests/browser/library-loading.spec.ts、tests/browser/library-progress.spec.ts |
 | 筆記 | `notes.py` | `notes_vault.py`、`src/Notes.tsx`、`src/notes.css`、`tests/test_notes.py` | tests/test_notes.py；tests/browser/notes.spec.ts |
 | CTF 系列 | `ctf_series.py` | `src/CtfSeries.tsx`、`tests/test_ctf_series.py` | tests/test_ctf_series.py |
 | 題庫匯入及重建 | `scripts/build_bank.py` | `scripts/rebuild_questions.sh`、`tests/test_question_import_safety.py` | 題目結構與匯入安全測試 |
@@ -25,6 +25,7 @@
 
 每輪修改後核對並新增一筆，最多 20 筆，最新在前；純討論與唯讀查詢不新增。
 
+- 2026-10-14：教材筆記／進度以原內容比對保存，衝突保留本頁內容供明確選擇，保存與旗標確認防止並行；新增 library-progress.spec.ts 與後端比對測試，資料表不變。
 - 2026-10-14：共用 API 對無效 JSON 明確回報失敗，保留 HTTP 錯誤狀態與交卷未知結果的重試快照；新增 tests/browser/api-response.spec.ts。
 - 2026-10-14：教材與 CTF 清單統一載入／錯誤／重試及逾時處理，返回清單刷新保留既有資料，忽略舊回應；新增 tests/browser/library-loading.spec.ts。
 - 2026-10-14：摘要列表區分載入／空清單／錯誤，防止重複請求與重複 ID，支援逾時及原分頁重試；新增 tests/browser/summaries.spec.ts。
@@ -44,4 +45,3 @@
 - 2026-10-04：MCP 新增完整筆記管理、分類／圖譜查詢及遷移工具；獨立筆記寫入授權。
 - 2026-10-04：筆記擴為整個 Vault；新增固定 ID／分類、獨立編輯入口、關係圖與整理儀表板、垃圾桶及預覽式整批遷移。
 - 2026-10-03：新增 MCP 全資料讀取、獨立 OAuth 授權與學習摘要；補齊連接頁、手機導覽捲動及 discovery 部署入口。
-- 2026-09-29：核對功能入口、驗證與部署方式，建立精簡導航並統一 Codex 工作規則。
