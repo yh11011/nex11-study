@@ -31,7 +31,6 @@ import {
   Send,
 } from "lucide-react";
 import { MathText } from "./MathText";
-import "katex/dist/katex.min.css";
 import "./style.css";
 import { Library } from "./Library";
 const Notes = React.lazy(() => import("./Notes").then(m => ({default:m.Notes})));

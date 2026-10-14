@@ -1,5 +1,5 @@
 import React from 'react';
-import katex from 'katex';
+const FormulaText = React.lazy(() => import('./FormulaText'));
 
 export type TextPart = {text: string; formula?: boolean; display?: boolean};
 /** Explicit delimiters only: do not infer formulas from damaged PDF text. */
@@ -25,14 +25,20 @@ export function splitMath(text: string): TextPart[] {
   }
   flush(); return parts;
 }
+class FormulaBoundary extends React.Component<{text: string; children: React.ReactNode}, {failed: boolean}> {
+  state = {failed: false};
+  static getDerivedStateFromError() { return {failed: true}; }
+  render() {
+    return this.state.failed
+      ? <span className="math-invalid" role="note" aria-label="公式排版載入失敗"><code>{this.props.text}</code><small>公式排版載入失敗，原文已保留；重新載入頁面可重試。</small></span>
+      : this.props.children;
+  }
+}
+
 export function MathText({text}: {text: string}) {
-  return <>{splitMath(text || '').map((part, i) => {
-    if (!part.formula) return <React.Fragment key={i}>{part.text}</React.Fragment>;
-    try {
-      const html = katex.renderToString(part.text, {displayMode: part.display, throwOnError: true, trust: false, strict: 'error', maxExpand: 1000});
-      return <span key={i} className={part.display ? 'math-block' : 'math-inline'} dangerouslySetInnerHTML={{__html: html}} />;
-    } catch {
-      return <span key={i} className="math-invalid" role="note" aria-label="公式尚無法正確顯示"><code>{part.text}</code><small>公式待確認</small></span>;
-    }
-  })}</>;
+  const parts = splitMath(text || '');
+  if (!parts.some(part => part.formula)) return <>{parts.map(part => part.text).join('')}</>;
+  return <FormulaBoundary text={text}>
+    <React.Suspense fallback={<span>{text}</span>}><FormulaText text={text} /></React.Suspense>
+  </FormulaBoundary>;
 }

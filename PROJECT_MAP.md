@@ -5,7 +5,7 @@
 | 功能 | 第一站 | 需要時再看 | 驗證入口 |
 | --- | --- | --- | --- |
 | 作答、題目、紀錄及登入 API | `app.py` | `tests/test_api.py`、`tests/test_batch_submission.py` | pytest tests/test_api.py tests/test_batch_submission.py |
-| 前端主流程與整組交卷／檢討 | `src/main.tsx` | `src/sessionWork.ts`（跨題答案與同步佇列）、`src/request.ts`（保存／交卷逾時控制）、`src/style.css`、`src/MathText.tsx`（公式顯示） | npm run build；tests/browser/batch.spec.ts、tests/browser/math.spec.ts |
+| 前端主流程與整組交卷／檢討 | `src/main.tsx` | `src/sessionWork.ts`（跨題答案與同步佇列）、`src/request.ts`（保存／交卷逾時控制）、`src/style.css`、`src/MathText.tsx`（分段／延後載入與失敗備援）、`src/FormulaText.tsx`（KaTeX 排版） | npm run build；tests/browser/batch.spec.ts、tests/browser/math.spec.ts |
 | 教材與進度 | `library.py` | `src/Library.tsx`、`tests/test_library.py` | tests/test_library.py |
 | 筆記 | `notes.py` | `notes_vault.py`、`src/Notes.tsx`、`src/notes.css`、`tests/test_notes.py` | tests/test_notes.py；tests/browser/notes.spec.ts |
 | CTF 系列 | `ctf_series.py` | `src/CtfSeries.tsx`、`tests/test_ctf_series.py` | tests/test_ctf_series.py |
@@ -25,6 +25,7 @@
 
 每輪修改後核對並新增一筆，最多 20 筆，最新在前；純討論與唯讀查詢不新增。
 
+- 2026-10-14：公式排版與字型樣式改為遇到公式才載入；新增 FormulaText.tsx，登入與純文字題目不下載 KaTeX，載入延遲／失敗保留原文。
 - 2026-10-14：修正恢復交卷快照時被較新草稿衝突攔住的問題；重試沿用凍結答案並停止背景保存，相關入口路徑不變。
 - 2026-10-14：草稿保存與交卷新增 15 秒請求逾時，交卷略過未開始的草稿同步，避免無回應連線永久鎖住流程；新增 request.ts 與卡住請求回歸測試。
 - 2026-10-14：草稿版本衝突保留本機內容，新增兩份內容比較及明確選擇；sessionWork.ts 暫停衝突題同步，main.tsx 在處理後才允許交卷，入口路徑不變。
