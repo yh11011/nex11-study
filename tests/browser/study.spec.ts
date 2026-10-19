@@ -67,7 +67,7 @@ test("school exam uses subject dropdown and exam-or-concept selection", async ({
   await page.goto("/study/#practice");
   await expect(page.getByLabel("選擇科目")).toHaveValue("數學 A");
   await expect(page.getByLabel("選題方式")).toHaveValue("exam");
-  await expect(page.getByLabel("段考次別").locator("option")).toHaveCount(2);
+  await expect(page.getByLabel("段考次別").locator("option")).toHaveCount(4);
   await page.getByLabel("選擇科目").selectOption("物理");
   await page.getByLabel("段考次別").selectOption("1");
   await page.getByRole("button",{name:"開始練習",exact:true}).click();
@@ -235,7 +235,7 @@ test('restricted GSAT disappears from navigation and home',async({page})=>{
  await login(page);
  await page.route('**/study/api/access',r=>r.fulfill({json:{authenticated:true,gsat:false,ctf:false}}));
  await page.reload();
- await expect(page.locator('.subject-card')).toHaveCount(11);
+ await expect(page.locator('.subject-card')).toHaveCount(12);
  await expect(page.getByRole('link',{name:'學測',exact:true})).toHaveCount(0);
  await page.goto('/study/#gsat');
  await expect(page.getByText('此帳號沒有可存取的學測資料。')).toBeVisible();

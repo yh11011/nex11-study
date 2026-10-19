@@ -11,6 +11,7 @@ PYTHON="${PYTHON:-.venv/bin/python}"
 "$PYTHON" scripts/normalize_question_structure.py --source "$SOURCE"
 "$PYTHON" scripts/extract_question_text.py --source "$SOURCE"
 "$PYTHON" scripts/review_crops.py
+"$PYTHON" scripts/organize_questions.py --source "$SOURCE" --db "$DB"
 # Private, source-bound corrections survive a raw source rebuild.
 if [[ -f data/private/question-reviews.json ]]; then
   "$PYTHON" -m scripts.apply_question_reviews --catalog data/catalog.json \

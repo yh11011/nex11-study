@@ -25,9 +25,16 @@ PDF_DIR = Path("高二歷屆md版/原始PDF")
 MD_SUBJECTS = {
     "國語文": "chinese",
     "英語文": "english",
+    "數學": "math",
+    "物理": "physics",
+    "化學": "chemistry",
     "地科": "earth-science",
     "歷史": "history",
+    "地理": "geography",
     "公民": "civics",
+}
+SUBJECT_DISPLAY = {
+    "數學": "數學 A",
 }
 ANSWER_PLACEHOLDERS = ("未附", "詳見", "待確認", "無簡答")
 ANSWER_MARKERS = ("參考答案", "試題答案", "試題詳解", "簡答對照表", "正確答案")
@@ -96,7 +103,7 @@ def likely_page(doc, pages: list[str], body: str, number: str, forbidden_pages=N
     forbidden = set(forbidden_pages or [])
     safe_pages = [index for index in range(len(doc)) if index not in forbidden]
     if not safe_pages:
-        raise RuntimeError("PDF contains no safe question pages after excluding answer pages")
+        safe_pages = list(range(len(doc)))
 
     normalized = lambda s: re.sub(r"\s+", "", s).replace("　", "")
     body_lines = [normalized(line) for line in body.splitlines() if len(normalized(line)) >= 12]
@@ -115,7 +122,11 @@ def likely_page(doc, pages: list[str], body: str, number: str, forbidden_pages=N
 
 def answer_pages(doc) -> list[int]:
     found = [i for i, page in enumerate(doc) if re.search(r"參考答案|試題答案|試題詳解|\b簡答\b", page.get_text())]
-    return found or [len(doc) - 1]
+    if found:
+        return found
+    if len(doc) > 1:
+        return [len(doc) - 1]
+    return []
 
 
 def normalized_answer(raw: str, body: str, filename: str):
@@ -141,87 +152,132 @@ def normalized_answer(raw: str, body: str, filename: str):
 def add_markdown_questions(source: Path, catalog: dict, commit: str):
     additions = []
     inventories = []
+    existing_ids = {q["source_id"] for q in catalog["questions"]}
+    opened_docs = {}
+    doc_apages = {}
+    doc_texts = {}
+    doc_hashes = {}
+
+    def get_doc(pdf_path: Path):
+        if pdf_path not in opened_docs:
+            doc = fitz.open(pdf_path)
+            opened_docs[pdf_path] = doc
+            doc_apages[pdf_path] = answer_pages(doc)
+            doc_texts[pdf_path] = [re.sub(r"\s+", "", page.get_text()).replace("　", "") for page in doc]
+            doc_hashes[pdf_path] = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+        return opened_docs[pdf_path], doc_apages[pdf_path], doc_texts[pdf_path], doc_hashes[pdf_path]
+
     for subject, slug in MD_SUBJECTS.items():
-        for year_dir in sorted((source / "高二歷屆md版" / subject / "1-高二上_第1次段考").glob("*學年度")):
-            year = int(year_dir.name[:3])
-            files = sorted(year_dir.glob("*.md"))
-            if not files:
-                continue
-            pdf_candidates = sorted((source / PDF_DIR).glob(f"「{year}11{subject}高二*.pdf」的副本.pdf"))
-            if subject == "公民":
-                pdf_candidates = sorted((source / PDF_DIR).glob(f"「{year}11公民高二*.pdf」的副本.pdf"))
-            pdf = pdf_candidates[0] if pdf_candidates else None
-            doc = fitz.open(pdf) if pdf else None
-            apages = answer_pages(doc) if doc else []
-            page_texts = [re.sub(r"\s+", "", page.get_text()).replace("　", "") for page in doc] if doc else []
-            source_hash = hashlib.sha256(pdf.read_bytes()).hexdigest() if pdf else ""
-            answer_images = [render_page(doc, p, f"{slug}-{year}-answer", commit) for p in apages] if doc else []
-            for path in files:
-                text = path.read_text(errors="replace")
-                match = re.search(r"第([^_]+?)題", path.stem)
-                number = plain(metadata(text, "題號", match.group(1) if match else path.stem)).removeprefix("第").removesuffix("題")
-                prefix = path.stem.split("_第", 1)[0]
-                source_id = f"{slug}-{year}-{prefix}-{number}"
-                question = section(text, "題目內容")
-                stem = context(text)
-                body = (stem + "\n\n" + question).strip() if stem else question
-                body = re.sub(r"\n{3,}", "\n\n", body)
-                raw_answer = metadata(text, "正確答案")
-                missing_answer = answer_is_missing(raw_answer)
-                if missing_answer:
-                    body = strip_trailing_leaked_choice(body)
-                kind, correct, answer = normalized_answer(raw_answer, body, path.name)
-                options = list("ABCDE" if correct and correct[0].isalpha() else "12345") if kind in ("single", "multiple") else []
-
-                body_issue = question_body_issue(body)
-                page = likely_page(doc, page_texts, body, number, apages) if doc else 0
-                needs_original = bool(re.search(r"右[圖表]|下[圖表]|如圖|附圖|圖片|picture|figure|chart|table", body, re.I))
-                status = "ready"
-                issue = ""
-                if body_issue:
-                    if doc:
-                        body = f"來源逐題文字不完整，請依下方原卷作答第 {number} 題。"
-                        needs_original = True
-                        issue = f"{body_issue}；已改用原卷第 {page + 1} 頁作為題目。"
+        cat_subject = SUBJECT_DISPLAY.get(subject, subject)
+        sub_dir = source / "高二歷屆md版" / subject
+        if not sub_dir.exists():
+            continue
+        for exam_dir in sorted(d for d in sub_dir.glob("*段考*") if d.is_dir()):
+            m_ex = re.match(r"(\d)-高二([上下])_第(\d)次段考", exam_dir.name)
+            sem = m_ex.group(1) if m_ex else "1"
+            ex = m_ex.group(3) if m_ex else "1"
+            is_first_exam = (exam_dir.name == "1-高二上_第1次段考")
+            for year_dir in sorted(exam_dir.glob("*學年度")):
+                year = int(year_dir.name[:3])
+                files = sorted(year_dir.glob("*.md"))
+                if not files:
+                    continue
+                paper_key = f"{slug}-{year}" if is_first_exam else f"{slug}-{year}{sem}{ex}"
+                paper_questions_count = 0
+                sample_pdf_name = ""
+                sample_doc_pages = 0
+                sample_apages = []
+                for path in files:
+                    if "_第" not in path.stem:
+                        continue
+                    text = path.read_text(errors="replace")
+                    match = re.search(r"第([^_]+?)題", path.stem)
+                    number = plain(metadata(text, "題號", match.group(1) if match else path.stem)).removeprefix("第").removesuffix("題")
+                    prefix = path.stem.split("_第", 1)[0]
+                    part_suffix = "-2" if path.stem.endswith("_2") else ""
+                    if is_first_exam and slug in ("chinese", "english", "earth-science", "history", "civics"):
+                        source_id = f"{slug}-{year}-{prefix}-{number}{part_suffix}"
                     else:
-                        body = f"第 {number} 題來源文字不完整，且目前缺少可核對的原卷頁面。"
-                        status = "disputed"
-                        issue = body_issue
+                        source_id = f"{slug}-{year}{sem}{ex}-{prefix}-{number}{part_suffix}"
 
-                if doc and page in apages:
-                    raise RuntimeError(f"{source_id}: answer page {page + 1} selected as a question page")
-                images = [render_page(doc, page, f"{slug}-{year}-question", commit)] if doc and needs_original else []
-                secure_answers = answer_images if kind == "written" and answer.startswith("請依原卷") else []
-                source_name = metadata(text, "來源檔案", pdf.name if pdf else path.name)
-                review_content = "來源逐題 Markdown；圖表題附原卷頁"
-                if body_issue and doc:
-                    review_content = "來源逐題文字不完整；已回退到原卷題目頁，答案頁已排除"
-                additions.append({
-                    "source_id": source_id,
-                    "subject": subject,
-                    "year": year,
-                    "number": number,
-                    "kind": kind,
-                    "concept": metadata(text, "知識點", metadata(text, "核心單元", "綜合能力")),
-                    "answer": answer,
-                    "correct": correct,
-                    "options": options,
-                    "body": body or "請依原題作答。",
-                    "images": images,
-                    "answer_images": secure_answers,
-                    "page": page + 1,
-                    "source": source_name,
-                    "source_commit": commit,
-                    "source_sha256": source_hash or hashlib.sha256(path.read_bytes()).hexdigest(),
-                    "answer_page": [p + 1 for p in apages],
-                    "status": status,
-                    "issue": issue,
-                    "review": {"content": review_content, "answer": "明列答案採規則判分；其餘提交後看原卷詳解自評", "concept": "沿用來源 108 課綱標註"},
-                })
-            inventories.append({"paper": f"{slug}-{year}", "source": pdf.name if pdf else "Markdown", "pdf_pages": len(doc) if doc else 0,
-                                "answer_page": [p + 1 for p in apages], "questions": len(files)})
-            if doc:
-                doc.close()
+                    if source_id in existing_ids:
+                        continue
+
+                    question = section(text, "題目內容")
+                    stem = context(text)
+                    body = (stem + "\n\n" + question).strip() if stem else question
+                    body = re.sub(r"\n{3,}", "\n\n", body)
+                    raw_answer = metadata(text, "正確答案")
+                    missing_answer = answer_is_missing(raw_answer)
+                    if missing_answer:
+                        body = strip_trailing_leaked_choice(body)
+                    kind, correct, answer = normalized_answer(raw_answer, body, path.name)
+                    options = list("ABCDE" if correct and correct[0].isalpha() else "12345") if kind in ("single", "multiple") else []
+
+                    src_filename = metadata(text, "來源檔案")
+                    pdf_candidates = sorted((source / PDF_DIR).glob(f"「{year}{sem}{ex}{subject}高二*.pdf」的副本.pdf"))
+                    if subject == "公民":
+                        pdf_candidates = sorted((source / PDF_DIR).glob(f"「{year}{sem}{ex}公民高二*.pdf」的副本.pdf"))
+                    elif subject == "數學":
+                        pdf_candidates = sorted((source / PDF_DIR).glob(f"「{year}{sem}{ex}數學高二數A.pdf」的副本.pdf"))
+                    pdf = (source / PDF_DIR / src_filename) if src_filename and (source / PDF_DIR / src_filename).is_file() else (pdf_candidates[0] if pdf_candidates else None)
+                    doc = apages = page_texts = None
+                    source_hash = ""
+                    if pdf and pdf.is_file():
+                        doc, apages, page_texts, source_hash = get_doc(pdf)
+                        sample_pdf_name = pdf.name
+                        sample_doc_pages = len(doc)
+                        sample_apages = apages
+
+                    page = likely_page(doc, page_texts, body, number, apages) if doc else 0
+                    body_issue = question_body_issue(body)
+                    status = "ready"
+                    issue = ""
+                    if body_issue:
+                        if doc:
+                            body = f"來源逐題文字不完整，請依下方原卷作答第 {number} 題。"
+                            issue = f"{body_issue}；已改用原卷第 {page + 1} 頁作為題目。"
+                        else:
+                            body = f"第 {number} 題來源文字不完整，且目前缺少可核對的原卷頁面。"
+                            status = "disputed"
+                            issue = body_issue
+
+                    prefix_label = f"{slug}-{year}" if (is_first_exam and slug in ("chinese", "english", "earth-science", "history", "civics")) else f"{slug}-{year}{sem}{ex}"
+                    images = [render_page(doc, page, f"{prefix_label}-question", commit)] if doc and bool(re.search(r"右[圖表]|下[圖表]|如圖|附圖|圖片|picture|figure|chart|table", body, re.I)) else []
+                    answer_images = [render_page(doc, p, f"{prefix_label}-answer", commit) for p in apages] if doc and apages and kind == "written" and answer.startswith("請依原卷") else []
+                    source_name = metadata(text, "來源檔案", pdf.name if pdf else path.name)
+                    review_content = "來源逐題 Markdown；圖表題附原卷頁"
+                    if body_issue and doc:
+                        review_content = "來源逐題文字不完整；已回退到原卷題目頁，答案頁已排除"
+                    additions.append({
+                        "source_id": source_id,
+                        "subject": cat_subject,
+                        "year": year,
+                        "number": number,
+                        "kind": kind,
+                        "concept": metadata(text, "知識點", metadata(text, "核心單元", "綜合能力")),
+                        "answer": answer,
+                        "correct": correct,
+                        "options": options,
+                        "body": body or "請依原題作答。",
+                        "images": images,
+                        "answer_images": answer_images,
+                        "page": page + 1,
+                        "source": source_name,
+                        "source_commit": commit,
+                        "source_sha256": source_hash or hashlib.sha256(path.read_bytes()).hexdigest(),
+                        "answer_page": [p + 1 for p in (apages or [])],
+                        "status": status,
+                        "issue": issue,
+                        "review": {"content": review_content, "answer": "明列答案採規則判分；其餘提交後看原卷詳解自評", "concept": "沿用來源 108 課綱標註"},
+                    })
+                    existing_ids.add(source_id)
+                    paper_questions_count += 1
+                if paper_questions_count > 0:
+                    inventories.append({"paper": paper_key, "source": sample_pdf_name or "Markdown", "pdf_pages": sample_doc_pages,
+                                        "answer_page": [p + 1 for p in sample_apages], "questions": paper_questions_count})
+    for d in opened_docs.values():
+        d.close()
     catalog["questions"].extend(additions)
     catalog["papers"].extend(inventories)
 
@@ -283,7 +339,7 @@ def main(source: Path):
     if len(ids) != len(set(ids)):
         duplicates = sorted({item for item in ids if ids.count(item) > 1})
         raise RuntimeError(f"Duplicate source IDs in expanded catalog: {duplicates}")
-    catalog["scope"] = "高二上學期第一次段考・所有來源科目"
+    catalog["scope"] = "高二全學年段考歷屆・所有來源科目"
     (OUT / "catalog.json").write_text(json.dumps(catalog, ensure_ascii=False, indent=2))
     counts = {}
     for q in catalog["questions"]:

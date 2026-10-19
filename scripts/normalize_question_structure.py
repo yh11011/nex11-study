@@ -24,8 +24,12 @@ CATALOG = ROOT / "data" / "catalog.json"
 MD_SUBJECTS = {
     "國語文": "chinese",
     "英語文": "english",
+    "數學": "math",
+    "物理": "physics",
+    "化學": "chemistry",
     "地科": "earth-science",
     "歷史": "history",
+    "地理": "geography",
     "公民": "civics",
 }
 
@@ -55,10 +59,19 @@ def question_number(path: Path, text: str) -> str:
     return plain(metadata(text, "題號", match.group(1) if match else path.stem)).removeprefix("第").removesuffix("題")
 
 
-def source_id(slug: str, path: Path, text: str) -> str:
+def source_id(slug: str, path: Path, text: str, exam_folder: str = "") -> str:
     number = question_number(path, text)
     prefix = path.stem.split("_第", 1)[0]
-    return f"{slug}-{int(path.parent.name[:3])}-{prefix}-{number}"
+    part_suffix = "-2" if path.stem.endswith("_2") else ""
+    year = int(path.parent.name[:3])
+    if not exam_folder:
+        exam_folder = path.parent.parent.name
+    m = re.match(r"(\d)-高二([上下])_第(\d)次段考", exam_folder)
+    sem = m.group(1) if m else "1"
+    ex = m.group(3) if m else "1"
+    if exam_folder == "1-高二上_第1次段考" and slug in ("chinese", "english", "earth-science", "history", "civics"):
+        return f"{slug}-{year}-{prefix}-{number}{part_suffix}"
+    return f"{slug}-{year}{sem}{ex}-{prefix}-{number}{part_suffix}"
 
 
 def normalize_body(body: str) -> str:
@@ -123,31 +136,36 @@ def infer_kind(path: Path, text: str, body: str, current: str) -> tuple[str, lis
 def collect_source_records(source_root: Path) -> dict[str, dict]:
     records: dict[str, dict] = {}
     for subject, slug in MD_SUBJECTS.items():
-        base = source_root / "高二歷屆md版" / subject / "1-高二上_第1次段考"
-        for year_dir in sorted(base.glob("*學年度")):
-            pending_shared: dict[int, str] = {}
-            year_records = []
-            for path in sorted(year_dir.glob("*.md")):
-                text = path.read_text(errors="replace")
-                number = question_number(path, text)
-                sid = source_id(slug, path, text)
-                question = section(text, "題目內容")
-                stem = context(text)
-                body = normalize_body((stem + "\n\n" + question).strip() if stem else question)
-                body, discovered = split_trailing_shared_context(body)
-                pending_shared.update(discovered)
-                year_records.append((path, text, number, sid, body))
-            for path, text, number, sid, body in year_records:
-                try:
-                    numeric = int(number)
-                except ValueError:
-                    numeric = -1
-                records[sid] = {
-                    "path": path,
-                    "text": text,
-                    "body": body,
-                    "shared": pending_shared.get(numeric, ""),
-                }
+        sub_dir = source_root / "高二歷屆md版" / subject
+        if not sub_dir.exists():
+            continue
+        for exam_dir in sorted(d for d in sub_dir.glob("*段考*") if d.is_dir()):
+            for year_dir in sorted(exam_dir.glob("*學年度")):
+                pending_shared: dict[int, str] = {}
+                year_records = []
+                for path in sorted(year_dir.glob("*.md")):
+                    if "_第" not in path.stem:
+                        continue
+                    text = path.read_text(errors="replace")
+                    number = question_number(path, text)
+                    sid = source_id(slug, path, text, exam_dir.name)
+                    question = section(text, "題目內容")
+                    stem = context(text)
+                    body = normalize_body((stem + "\n\n" + question).strip() if stem else question)
+                    body, discovered = split_trailing_shared_context(body)
+                    pending_shared.update(discovered)
+                    year_records.append((path, text, number, sid, body))
+                for path, text, number, sid, body in year_records:
+                    try:
+                        numeric = int(number)
+                    except ValueError:
+                        numeric = -1
+                    records[sid] = {
+                        "path": path,
+                        "text": text,
+                        "body": body,
+                        "shared": pending_shared.get(numeric, ""),
+                    }
     return records
 
 

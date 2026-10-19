@@ -380,7 +380,7 @@ def catalog(uid=Depends(user)):
     with db() as c:
         qs = [unpack(r) for r in c.execute('SELECT * FROM question_versions WHERE active=1')]
     subjects = []
-    for name in ['國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','公民','APCS']:
+    for name in ['國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','地理','公民','APCS']:
         group = [q for q in qs if q['subject']==name]
         subjects.append({'name':name,'ready':sum(q['status']=='ready' for q in group),'pending':sum(q['status']!='ready' for q in group),
                          'concepts':sorted(set(q['concept'] for q in group if q['status']=='ready')),
@@ -397,7 +397,7 @@ def questions(subject: str = '', concept: str = '', year: int = 0, exam: int = 0
 
 
 class NewSession(BaseModel):
-    subject: Literal['國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','公民','APCS'] = '數學 A'
+    subject: Literal['國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','地理','公民','APCS'] = '數學 A'
     concept: str = Field(default='', max_length=200)
     year: int = 0
     exam: Literal[0,1,2,3] = 0

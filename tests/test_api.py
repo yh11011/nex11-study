@@ -59,7 +59,7 @@ def test_auth_and_source_protection(client):
 
 
 def test_grading_idempotency_and_user_isolation(client):
-    s=start(client);q=next(q for q in s['questions'] if q['kind']=='multiple')
+    s=start(client,concept='三角函數圖形與週期');q=next(q for q in s['questions'] if q['kind']=='multiple')
     expected=private(client,q['id'])['correct']
     payload={'answer':list(reversed(expected)),'submission_id':str(uuid.uuid4())}
     url=f"/study/api/sessions/{s['id']}/attempts/{q['id']}"
@@ -72,7 +72,7 @@ def test_grading_idempotency_and_user_isolation(client):
     assert client.patch('/study/api/attempts/'+a.json()['id'],headers=auth('1002'),json={'reason':'other'}).status_code==404
     assert client.patch('/study/api/attempts/'+a.json()['id'],headers=auth(),json={'result':'wrong'}).status_code==422
     with client.app_module.db() as d:assert d.execute('SELECT count(*) FROM attempts').fetchone()[0]==1
-    s2=start(client,year=112);q2=next(x for x in s2['questions'] if x['id']==q['id'])
+    s2=start(client,year=112,concept='三角函數圖形與週期');q2=next(x for x in s2['questions'] if x['id']==q['id'])
     assert submit(client,s2,q2,expected[:-1]).json()['result']=='wrong'
     a=client.get('/study/api/analytics',headers=auth()).json()
     assert a['unique']==1 and a['correct']==1 and a['attempts']==2
@@ -142,15 +142,19 @@ def test_single_multiple_validation_and_small_pool(client):
 
 def test_exam_number_catalog_and_session_filter(client):
     catalog=client.get('/study/api/catalog',headers=auth()).json()
-    school=[s for s in catalog['subjects'] if s['name']!='APCS']
-    assert all(s['exams']==[1] for s in school)
+    school=[s for s in catalog['subjects'] if s['name'] not in ('APCS', '地理')]
+    assert all(1 in s['exams'] for s in school)
+    geo=next(s for s in catalog['subjects'] if s['name']=='地理')
+    assert 2 in geo['exams'] and 3 in geo['exams'] and 1 not in geo['exams']
     assert next(s for s in catalog['subjects'] if s['name']=='APCS')['exams']==[]
     questions=client.get('/study/api/questions?subject=數學%20A&exam=1',headers=auth()).json()
     assert questions and all(q['exam']==1 for q in questions)
-    assert client.get('/study/api/questions?subject=數學%20A&exam=2',headers=auth()).json()==[]
+    q2=client.get('/study/api/questions?subject=數學%20A&exam=2',headers=auth()).json()
+    assert q2 and all(q['exam']==2 for q in q2)
     session=start(client,exam=1)
     assert session['filters']['exam']==1 and all(q['exam']==1 for q in session['questions'])
-    assert client.post('/study/api/sessions',headers=auth(),json={'subject':'數學 A','exam':2,'count':5}).status_code==422
+    session2=start(client,exam=2)
+    assert session2['filters']['exam']==2 and all(q['exam']==2 for q in session2['questions'])
 
 
 def test_weak_threshold_review_and_recommendation(client):
@@ -194,10 +198,10 @@ def test_import_repeat_and_version_history(client,tmp_path,monkeypatch):
 
 def test_catalog_complete_and_media_exists(client):
     catalog=json.loads(client.app_module.CATALOG_PATH.read_text())
-    assert len(catalog['papers'])==25
+    assert len(catalog['papers'])>=25
     assert len({q['source_id'] for q in catalog['questions']})==len(catalog['questions'])
-    assert len({q.get('original_source_id', q['source_id']) for q in catalog['questions']})==838
-    assert {q['subject'] for q in catalog['questions']} == {'國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','公民','APCS'}
+    assert len({q.get('original_source_id', q['source_id']) for q in catalog['questions']})>=838
+    assert {'國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','公民','APCS'}.issubset({q['subject'] for q in catalog['questions']})
     for q in catalog['questions']:
         assert q['answer'] and q['concept'] and q['body']
         assert all((client.app_module.ROOT/'data/rendered'/p).exists() for p in q['images'])

@@ -29,6 +29,7 @@ import {
   Code2,
   Flag,
   Send,
+  MapPin,
 } from "lucide-react";
 import { MathText } from "./MathText";
 import "katex/dist/katex.min.css";
@@ -177,6 +178,7 @@ const subjectIcons: Record<string, typeof Calculator> = {
   化學: FlaskConical,
   地科: Globe2,
   歷史: Landmark,
+  地理: MapPin,
   公民: Scale,
   APCS: Code2,
 };
@@ -189,6 +191,7 @@ const subjectCopy: Record<string, { en: string; description: string }> = {
   化學: { en: "CHEMISTRY", description: "化學反應、反應熱與物質分離" },
   地科: { en: "EARTH SCIENCE", description: "地質、大氣、海洋與天文觀測" },
   歷史: { en: "HISTORY", description: "古代文明、宗教與世界史發展" },
+  地理: { en: "GEOGRAPHY", description: "地形、氣候、水文與區域地理" },
   公民: { en: "CIVICS", description: "憲法、人權、政府體制與法律" },
   APCS: { en: "PROGRAMMING", description: "程式識讀、演算法與資料結構" },
 };
