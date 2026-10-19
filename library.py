@@ -23,6 +23,8 @@ def install(app,db,user,root):
         CREATE TABLE IF NOT EXISTS study_roles(user_id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role='admin'), created REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS library_progress(user_id TEXT NOT NULL,item_id TEXT NOT NULL,status TEXT NOT NULL,note TEXT NOT NULL DEFAULT '',minutes INTEGER NOT NULL DEFAULT 0,solved INTEGER NOT NULL DEFAULT 0,revealed INTEGER NOT NULL DEFAULT 0,updated REAL NOT NULL,PRIMARY KEY(user_id,item_id));
         ''')
+    from ctf_learning import Learning
+    learning=Learning(db,root,private)
     def optional(authorization: str=Header(default='')):
         return user(authorization) if authorization else None
     def all_items():
@@ -30,6 +32,25 @@ def install(app,db,user,root):
         for name in ['gsat','ctf','term']:
             p=private/(name+'.json')
             if p.exists():result.extend(json.loads(p.read_text()))
+        from ctf_education import load
+        result.extend(load(private))
+        overrides=private/'ctf-learning-overrides.json'
+        if overrides.exists():
+            overlay=json.loads(overrides.read_text())
+            for item in result:
+                if item['id'] in overlay:item.update(overlay[item['id']])
+        for manifest in (private/'education').glob('*-practice-*/manifest.json'):
+            result.append(json.loads(manifest.read_text()))
+        from ctf_readiness import check
+        for item in result:
+            if item.get('track')=='ctf':check(item,private)
+        from ctf_series import SERIES
+        for category,(title,description) in SERIES.items():
+            group=[i for i in result if i.get('track')=='ctf' and i.get('subject')==category]
+            group.sort(key=lambda i:(i.get('difficulty',{}).get('rank',99),i.get('series_position',999),i['id']))
+            for n,item in enumerate(group,1):
+                item['series']={'id':category,'title':title,'description':description,'order':list(SERIES).index(category)}
+                item['series_position']=n
         return result
     def allowed(item,uid):return item.get('visibility')=='public' or uid==item.get('owner_user_id')
     def get(iid,uid):
@@ -38,7 +59,7 @@ def install(app,db,user,root):
         return item
     def asset_allowed(item,a,uid):return a.get('visibility')=='public' or uid==item.get('owner_user_id')
     def safe(item,uid):
-        out={k:v for k,v in item.items() if k not in ['flag_hashes','solution','source_path','assets','owner_user_id','question_index']}
+        out={k:v for k,v in item.items() if k not in ['flag_hashes','solution','source_path','assets','owner_user_id','question_index','hints','learning_card','service_fixture_sha256']}
         out['assets']=[{'index':n,'name':a['name'],'size':a.get('size'),'pages':a.get('pages'),'visibility':a['visibility']} for n,a in enumerate(item['assets']) if asset_allowed(item,a,uid)]
         out['can_grade']=bool(item.get('flag_hashes'))
         if item['track'] in ('term','gsat'):out['can_read_answers']=uid==item.get('owner_user_id')
@@ -46,7 +67,12 @@ def install(app,db,user,root):
             with db() as c:
                 p=c.execute('SELECT status,note,minutes,solved,revealed,updated FROM library_progress WHERE user_id=? AND item_id=?',(uid,item['id'])).fetchone()
                 out['progress']=dict(p) if p else None
+        if item['track']=='ctf':
+            out['learning']=learning.state(uid,item['id'])
+            if out['learning']['completed'] or out['learning']['status'] in ('revealed','mastered'):
+                out['learning_card']=item.get('learning_card')
         return out
+    learning.install(app,user,get,safe,all_items)
     @app.get('/study/api/access')
     def access(uid=Depends(optional)):
         items=all_items()
@@ -132,6 +158,7 @@ def install(app,db,user,root):
         with db() as c:
             ensure(c,uid,iid)
             if correct:c.execute("UPDATE library_progress SET solved=1,status='done',updated=? WHERE user_id=? AND item_id=?",(time.time(),uid,iid))
+            if item['track']=='ctf':learning.event(c,uid,iid,'correct' if correct else 'incorrect')
         return {'correct':correct}
     @app.post('/study/api/library/{iid}/solution')
     def solution(iid:str,uid=Depends(user)):
@@ -139,6 +166,7 @@ def install(app,db,user,root):
         if item['track']!='ctf':raise HTTPException(404)
         with db() as c:
             ensure(c,uid,iid);c.execute('UPDATE library_progress SET revealed=1,updated=? WHERE user_id=? AND item_id=?',(time.time(),uid,iid))
+            learning.event(c,uid,iid,'solution')
         return {'solution':item.get('solution','沒有解答')}
 
     def source_reference(sha,uid):
@@ -146,4 +174,4 @@ def install(app,db,user,root):
         item=next((i for i in all_items() if i['track']=='term' and i.get('source_sha256')==sha and allowed(i,uid)),None)
         return {'id':item['id'],'title':item['title']} if item else None
 
-    return {'source_reference':source_reference,'listing':listing,'get':get,'safe':safe,'asset_allowed':asset_allowed}
+    return {'learning':learning,'source_reference':source_reference,'listing':listing,'get':get,'safe':safe,'asset_allowed':asset_allowed}

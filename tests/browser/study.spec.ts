@@ -209,6 +209,7 @@ test('Markdown conflict preserves draft and renders remote for merging',async({p
 
 test('owner downloads RSA within series; blocked tasks remain gated',async({page})=>{
  await login(page,'yh-test');await page.goto('/study/#ctf');
+ await page.getByRole('button',{name:'Browse All Challenges',exact:true}).click();
  await expect(page.locator('.series-card')).toHaveCount(7);
  await page.getByRole('button',{name:/CRYPTO ·.*密碼學系列/}).click();
  await expect(page.getByLabel('作答條件')).toHaveValue('ready');
@@ -243,6 +244,7 @@ test('restricted GSAT disappears from navigation and home',async({page})=>{
 
 test('series are ordered by difficulty and preserve completed progress',async({page})=>{
  await login(page,'yh-test');await page.goto('/study/#ctf');
+ await page.getByRole('button',{name:'Browse All Challenges',exact:true}).click();
  await expect(page.locator('.series-card')).toHaveCount(7);
  await page.screenshot({path:'test-results/ctf-series-desktop.png',fullPage:true});
  await page.getByRole('button',{name:/CRYPTO ·.*密碼學系列/}).click();

@@ -26,7 +26,10 @@ AUTH_URL = os.environ.get('AUTH_SERVICE_URL', 'http://127.0.0.1:615')
 @asynccontextmanager
 async def lifespan(app):
     async with study_mcp.session_manager.run():
-        yield
+        try:
+            yield
+        finally:
+            library_access["learning"].runtime.close()
 
 app = FastAPI(lifespan=lifespan, title='Study', docs_url=None, redoc_url=None, openapi_url=None)
 

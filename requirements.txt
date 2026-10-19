@@ -8,3 +8,4 @@ mcp==1.30.0
 starlette==0.46.2
 sse-starlette==2.4.1
 PyYAML==6.0.2
+itsdangerous==2.2.0

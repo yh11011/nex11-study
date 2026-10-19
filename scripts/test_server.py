@@ -8,6 +8,29 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 TEST_DIR=tempfile.TemporaryDirectory(prefix='study-e2e-')
 os.environ['STUDY_DB']=str(Path(TEST_DIR.name)/'study.db')
 os.environ['JWT_SECRET_KEY']='study-e2e-only-not-production'
+# Read-only inputs are hardlinked into an isolated library. New reinforcement
+# materials are created only here; production notes/progress/fixtures are untouched.
+import json,shutil
+SOURCE_PRIVATE=Path(__file__).resolve().parents[1]/'data/private'
+ISOLATED_PRIVATE=Path(TEST_DIR.name)/'private';ISOLATED_PRIVATE.mkdir()
+def fixture_link(relative):
+    source=SOURCE_PRIVATE/relative;target=ISOLATED_PRIVATE/relative
+    if not source.is_file() or target.exists():return
+    target.parent.mkdir(parents=True,exist_ok=True)
+    os.link(source,target)
+for name in ('ctf.json','gsat.json','term.json','ctf-learning-overrides.json','ctf-service-verification.json','ctf-path-readiness.json'):
+    fixture_link(name)
+    if name in ('ctf.json','gsat.json','term.json') and (SOURCE_PRIVATE/name).exists():
+        for item in json.loads((SOURCE_PRIVATE/name).read_text()):
+            for asset in item.get('assets',[]):fixture_link(asset['path'])
+            if item.get('question_index'):fixture_link(item['question_index'])
+for manifest in (SOURCE_PRIVATE/'education').glob('*/manifest.json'):
+    if '-practice-' in manifest.parent.name:continue
+    item=json.loads(manifest.read_text());fixture_link(str(manifest.relative_to(SOURCE_PRIVATE)))
+    fixture_link(str(manifest.parent.relative_to(SOURCE_PRIVATE)/'service.json'))
+    for asset in item['assets']:fixture_link(asset['path'])
+os.environ['STUDY_LIBRARY_DIR']=str(ISOLATED_PRIVATE)
+
 import app
 from jose import jwt
 from fastapi import HTTPException

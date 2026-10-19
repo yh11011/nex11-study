@@ -15,7 +15,8 @@ def test_ctf_owner_and_no_spoilers(client):
     assert client.get('/study/api/library?track=ctf').status_code==401
     assert client.get('/study/api/library?track=ctf',headers=auth('2')).json()==[]
     rows=client.get('/study/api/library?track=ctf',headers=auth('1')).json()
-    assert len(rows)==277
+    assert len(rows)==289
+    assert len([i for i in rows if i["id"].startswith("edu-")])==12
     q=next(r for r in rows if r['assets'])
     assert not {'flag_hashes','solution','source_path','owner_user_id'} & q.keys()
     for url in [f"/study/api/library/{q['id']}",f"/study/api/library/{q['id']}/files/0"]:
