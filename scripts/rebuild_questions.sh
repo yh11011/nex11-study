@@ -12,6 +12,7 @@ PYTHON="${PYTHON:-.venv/bin/python}"
 "$PYTHON" scripts/extract_question_text.py --source "$SOURCE"
 "$PYTHON" scripts/review_crops.py
 "$PYTHON" scripts/organize_questions.py --source "$SOURCE" --db "$DB"
+"$PYTHON" scripts/import_pdf_questions.py --source "$SOURCE"
 # Private, source-bound corrections survive a raw source rebuild.
 if [[ -f data/private/question-reviews.json ]]; then
   "$PYTHON" -m scripts.apply_question_reviews --catalog data/catalog.json \
@@ -26,5 +27,7 @@ if [[ -f data/private/answer-evidence.json ]]; then
 fi
 "$PYTHON" scripts/import_question_catalog.py --db "$DB" \
   --json data/QUESTION_DB_AUDIT.json --markdown data/QUESTION_DB_AUDIT.md
+
+"$PYTHON" scripts/import_pdf_questions.py --check --db "$DB" --source "$SOURCE"
 
 echo "Question catalog rebuilt, versioned into SQLite, and audited. Restart the Study service to load the new active versions."

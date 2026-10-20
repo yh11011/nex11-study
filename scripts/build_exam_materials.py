@@ -22,6 +22,7 @@ import fitz
 from scripts.extend_all_subjects import metadata, section, context, answer_is_missing
 from scripts.extract_all_gsat import readable
 from scripts.normalize_question_structure import source_id, MD_SUBJECTS
+from scripts.import_pdf_questions import load_layouts, extract_records, source_index
 
 
 def write_json(path, value):
@@ -93,6 +94,7 @@ def pdf_index(pages, paper_id):
 
 
 def build(source, private, gsat_questions):
+    layouts={p['source_filename']:p for p in load_layouts(private)}
     base=source/'高二歷屆md版';pdf_dir=base/'原始PDF'
     paths=sorted(p for p in pdf_dir.glob('*.pdf') if '高二' in p.name)
     if not paths:
@@ -167,6 +169,10 @@ def build(source, private, gsat_questions):
                      'source_filename':path.name,'source_sha256':sha,'question_index':index,'question_count':len(questions),
                      'answer_page_hints':answer_pages,'answer_status':answer_status,'material_flags':flags,
                      'assets':[{'name':'完整原卷（含來源所附答案）','path':name,'sha256':sha,'size':len(data),'pages':len(pages),'visibility':'owner'}]})
+        if path.name in layouts:
+            questions=source_index(extract_records(term[-1],layouts[path.name],private,private/'generated/term-question-crops'))
+            write_json(private/index,questions)
+            term[-1]['question_count']=len(questions)
         counts['term_papers']+=1;counts['term_indexed_records']+=len(questions)
         counts['term_markdown_questions']+=len(by_source.get(path.name,[]))
     # Add indexes to existing GSAT records; preserve IDs, ownership, progress and

@@ -1,4 +1,4 @@
-"""Add every 高二上第一次段考 subject represented by the source repository.
+"""Add every Markdown-backed 高二 term exam represented by the source repository.
 
 The source's per-question Markdown is used when it is complete enough to be trusted.
 If a Markdown question is empty, only contains numbering, or contains answer-key
@@ -299,6 +299,7 @@ MATH_B = {
 
 
 def add_math_b(source: Path, catalog: dict, commit: str):
+    existing_ids = {q["source_id"] for q in catalog["questions"]}
     for year, items in MATH_B.items():
         pdf = source / PDF_DIR / f"「{year}11數學高二數B.pdf」的副本.pdf"
         doc = fitz.open(pdf)
@@ -308,6 +309,8 @@ def add_math_b(source: Path, catalog: dict, commit: str):
             raise RuntimeError(f"math-b-{year}: no question pages after excluding answer pages")
         answer_images = [render_page(doc, p, f"math-b-{year}-answer", commit) for p in answer_indexes]
         for index, (number, kind, key, page_slot) in enumerate(items, 1):
+            if f"math-b-{year}-{index:02d}-{number}" in existing_ids:
+                continue
             correct = list(key)
             page_index = question_pages[min(page_slot, len(question_pages) - 1)]
             catalog["questions"].append({
@@ -321,6 +324,7 @@ def add_math_b(source: Path, catalog: dict, commit: str):
                 "answer_page": [p + 1 for p in answer_indexes], "status": "ready", "issue": "",
                 "review": {"content": "原卷頁面（已排除答案／詳解頁）", "answer": "選擇題依簡答規則判分；填充與作圖提交後看原卷自評", "concept": "三角函數"},
             })
+        catalog["papers"] = [p for p in catalog["papers"] if p.get("paper") != f"math-b-{year}"]
         catalog["papers"].append({"paper": f"math-b-{year}", "source": pdf.name, "pdf_pages": len(doc),
                                   "answer_page": [p + 1 for p in answer_indexes], "questions": len(items)})
         doc.close()

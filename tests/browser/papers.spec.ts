@@ -90,3 +90,22 @@ test('late answer response is discarded after changing the selected question',as
  await expect(page.locator('.paper-answer')).toHaveCount(0);
  await expect(page.getByText('OLD QUESTION ANSWER',{exact:true})).toHaveCount(0);
 });
+
+test('PDF-only scanned paper has real question numbers and preserves pending review',async({page})=>{
+ await login(page);
+ await page.goto('/study/#term');
+ await page.getByLabel('搜尋題目或年度').fill('112');
+ await page.getByLabel('分類').selectOption('公民');
+ await page.locator('.subject-card').filter({hasText:'下學期第 3 次段考'}).click();
+ const select=page.getByLabel('定位題目');
+ // Fifty actual questions, plus the whole-paper option; never five scanned pages.
+ await expect(select.locator('option')).toHaveCount(51);
+ await select.selectOption({index:35});
+ await expect(page.getByLabel('原卷頁次')).toHaveValue('3');
+ await expect(page.locator('.paper-question')).toContainText('尚待逐題校對');
+ await expect(page.locator('.paper-answer')).toHaveCount(0);
+ await select.selectOption({index:50});
+ await expect(page.getByLabel('原卷頁次')).toHaveValue('4');
+ await expect.poll(()=>page.locator('.paper-sheet img').evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBeGreaterThan(0);
+ await page.screenshot({path:'test-results/pdf-only-question-index.png',fullPage:true});
+});

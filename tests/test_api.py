@@ -203,7 +203,12 @@ def test_catalog_complete_and_media_exists(client):
     assert len({q.get('original_source_id', q['source_id']) for q in catalog['questions']})>=838
     assert {'國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','公民','APCS'}.issubset({q['subject'] for q in catalog['questions']})
     for q in catalog['questions']:
-        assert q['answer'] and q['concept'] and q['body']
+        assert q['concept'] and q['body']
+        if not q['answer']:
+            # A source without a reviewed key must stay quarantined, rather
+            # than acquiring an invented answer merely to satisfy completeness.
+            assert q['status'] != 'ready' and not q['correct']
+            assert q.get('grading') in ('record', 'self')
         assert all((client.app_module.ROOT/'data/rendered'/p).exists() for p in q['images'])
         assert all((client.app_module.ROOT/'data/rendered'/p).exists() for p in q.get('answer_images',[]))
         if q.get('crop_rects') and isinstance(q.get('answer_page'),int):

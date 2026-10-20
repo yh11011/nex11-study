@@ -1,6 +1,6 @@
 # Study
 
-高二上一段九科與 APCS 類型練習網站：國語文、英語文、數學 A、數學 B、物理、化學、地科、歷史、公民、APCS。使用 nex11 auth 帳號，答案比對判分與非選題自評，網站不呼叫外部 AI API；可透過 MCP 讓 AI 客戶端讀取授權資料並新增學習摘要，見 [MCP.md](MCP.md)。
+高二全學年段考與 APCS 類型練習網站：國語文、英語文、數學 A、數學 B、物理、化學、地科、歷史、地理、公民、APCS；另提供國寫完整原卷。使用 nex11 auth 帳號，答案比對判分與非選題自評，網站不呼叫外部 AI API；可透過 MCP 讓 AI 客戶端讀取授權資料並新增學習摘要，見 [MCP.md](MCP.md)。
 
 ## 啟動
 
@@ -171,3 +171,14 @@ are deactivated rather than deleted, while new sessions select only active
 ## CTF Learning Path
 
 `/study/#ctf` 現在預設顯示九階段、40 題固定主線，保留 Browse All Challenges。新增 12 題自有銜接練習、三層提示、學習卡與補強題；8 道既有服務題沿用原題固定映像並提供本機啟動／重置。教材準備、readiness 驗收、schema 與限制詳見 [CTF Learning Path](docs/CTF_LEARNING_PATH.md)。私人素材與旗標不提交，還原原題資料後需執行 prepare 與 audit。
+
+
+### PDF-only 段考補匯與完整性檢查
+
+`scripts/import_pdf_questions.py` 使用私人 `data/private/term-pdf-layouts.json` 中已核對的題號、題型、頁碼與範圍，補匯沒有逐題 Markdown 的原卷。來源 SHA256 不符、範圍超出題目頁、重複題號或原卷／逐題資料缺漏時會中止。來源僅有掃描或公式擷取不完整時，保留原卷與待校對文字，不猜答案、不自動升級為 ready。重複匯入會保留既有題目與後續校對。
+
+```bash
+.venv/bin/python scripts/import_pdf_questions.py --check --db data/study.db
+```
+
+檢查同時比對原始 PDF 清冊、逐題 Markdown、已核對 PDF 題號與資料庫的 active source IDs，報告位於 `data/private/term-import-coverage.json`。覆蓋完整不代表內容與答案逐題校對完成。重建題庫與原卷索引時，須一併還原私人題號範圍清冊。
