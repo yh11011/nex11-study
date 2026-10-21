@@ -385,3 +385,27 @@ test('reviewed earth paper binds the correct satellite passage and grades agains
  expect(result.result).toBe('correct');
  expect(result.method).toBe('auto');
 });
+
+test('reviewed telescope questions retain shared graphical options and keep corrections private before submission',async({page})=>{
+ await login(page,'telescope-review-student');
+ const token=await page.evaluate(()=>localStorage.getItem('study_token'));
+ const headers={Authorization:`Bearer ${token}`};
+ const created=await page.request.post('/study/api/sessions',{headers,data:{subject:'地科',year:114,semester:1,exam:2,concept:'望遠鏡構造與成像',count:20}});
+ expect(created.ok()).toBe(true);const {id}=await created.json();
+ const session=await (await page.request.get('/study/api/sessions/'+id,{headers})).json();
+ const index=session.questions.findIndex((q:any)=>q.source_id==='earth-science-11412-單選題-20');expect(index).toBeGreaterThanOrEqual(0);
+ await page.goto('/study/#session/'+id);await page.getByRole('button',{name:`前往第 ${index+1} 題`,exact:true}).click();
+ await expect(page.locator('.passage-body')).toContainText('望遠鏡操作活動');
+ await expect(page.locator('.passage-body')).not.toContainText('星座盤');
+ const images=page.locator('.question-images img');await expect(images).toHaveCount(3);
+ for(let i=0;i<3;i++)await expect.poll(()=>images.nth(i).evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBeGreaterThan(0);
+ await expect(page.locator('.options .option').nth(2)).toContainText('圖 C');
+ await page.locator('.options .option').nth(2).click();
+ await page.screenshot({path:'test-results/reviewed-telescope-options.png',fullPage:true});
+ await handInAndReview(page);
+ const checked=await (await page.request.get('/study/api/sessions/'+id,{headers})).json();
+ expect(checked.attempts.find((a:any)=>a.question_id===session.questions[index].id).result).toBe('correct');
+ const list=await (await page.request.get('/study/api/questions?subject=地科&year=114&semester=1&exam=2&limit=200',{headers})).json();
+ const adapted=list.filter((q:any)=>q.content_origin==='adapted');expect(adapted).toHaveLength(5);
+ for(const q of adapted){expect(q.source_summary).toContain('原題');expect(q.source_summary).not.toContain('原卷標示');expect(q.explanation).toBeUndefined();}
+});

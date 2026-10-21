@@ -442,3 +442,34 @@ def test_reviewed_earth_paper_has_bound_context_figures_and_source_key(client):
     attempt=submit(client,s,q,['C']).json()
     assert attempt['method']=='auto' and attempt['result']=='correct'
     assert attempt['reference'].startswith('原卷標示答案：C')
+
+
+def test_adaptation_provenance_cannot_publish_an_editorial_answer(client):
+    q={'content_origin':'adapted','subject':'物理','year':114,'number':'9',
+       'source_summary':'正確答案是 B；推導得到 5.0625，請選 B。','answer':'B','correct':['B'],'explanation':'private derivation'}
+    result=client.app_module.public(q)
+    assert '原題 9' in result['source_summary']
+    assert 'B' not in result['source_summary'] and '5.0625' not in result['source_summary']
+    assert not {'answer','correct','explanation'}&result.keys()
+
+
+def test_reviewed_astronomy_paper_keeps_disputed_originals_and_uses_labelled_replacements(client):
+    rows=client.get('/study/api/questions?subject=地科&year=114&semester=1&exam=2&limit=200',headers=auth()).json()
+    paper={int(q['number']):q for q in rows if q['source_id'].startswith('earth-science-11412-')}
+    assert set(paper)==set(range(1,51))
+    for n in (3,4,8,47,48):
+        q=paper[n];assert q['content_origin']=='adapted' and q['source_id'].endswith('-adapted')
+        assert '原題' in q['source_summary'] and '原卷標示' not in q['source_summary']
+        original=q['source_id'].removesuffix('-adapted')
+        with client.app_module.db() as c:
+            assert c.execute('select status from question_versions where source_id=? and active=1',(original,)).fetchone()['status']=='disputed'
+    assert all(q['review_status']=='verified' for q in paper.values())
+    assert len(paper[20]['images'])==3 and paper[20]['choices'][2]['text']=='圖 C'
+    assert len(paper[50]['choices'])==3
+    assert '0.02' in paper[32]['passage_text'] # source paragraph continues on page 3
+    assert '星座盤' not in paper[45]['passage_text']
+    q=paper[3];s=start(client,subject='地科',year=114,semester=1,exam=2,concept=q['concept'],count=20)
+    selected=next(x for x in s['questions'] if x['source_id']==q['source_id'])
+    result=submit(client,s,selected,['A']).json()
+    assert result['result']=='correct' and result['reference'].startswith('改編參考答案：A')
+    assert '1.76' in result['explanation']

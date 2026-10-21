@@ -218,7 +218,13 @@ def public(q):
         'question_type', 'option_a', 'option_b', 'option_c', 'option_d', 'option_e',
         'difficulty', 'content_origin', 'source_summary', 'review_status'
     )
-    return {k: q.get(k) for k in fields if k in q}
+    result = {k: q.get(k) for k in fields if k in q}
+    if q.get('content_origin') == 'adapted':
+        # Editorial explanations may contain a corrected key or derivation.
+        # Before submission, provenance uses metadata only; the explanation is
+        # returned separately by attempt_output after an authorized submission.
+        result['source_summary'] = f"{q.get('year', '')} 學年度 {q.get('subject', '')}，原題 {q.get('number', '')}；原版保留供來源與歷史查閱。"
+    return result
 
 
 def question(c, qid):

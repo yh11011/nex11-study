@@ -12,8 +12,9 @@
 | CTF 分類題庫與原題匯入 | `ctf_series.py` | `src/CtfSeries.tsx`、`scripts/import_ctf.py`、`scripts/prepare_ctf_path.py`（保留原題的主線 overlay）、`tests/test_ctf_series.py` | tests/test_ctf_series.py |
 | 題庫匯入及重建 | `scripts/build_bank.py` | `scripts/rebuild_questions.sh`、`scripts/rebuild_questions.py`（隔離候選與驗證發布）、`scripts/build_question_candidate.sh`（僅候選內執行）、`scripts/catalog_store.py`（保留歷史的交易匯入）、`scripts/file_publication.py`（檔案發布與中斷恢復）、`scripts/import_pdf_questions.py`（經核對 PDF 題號、待校對匯入與完整性閘門）、`tests/test_question_import_safety.py`、`tests/test_pdf_question_import.py` | 題目結構與匯入安全測試 |
 | 學測擷取及完整原卷資料驗證 | `scripts/extract_all_gsat.py` | `scripts/audit_exam_materials.py`、`scripts/build_exam_materials.py`、`tests/test_exam_materials.py` | 私人候選資料的雜湊、頁數、題號與權限檢查 |
-| 題目校對及改編匯入 | `scripts/apply_question_reviews.py`（從來源範圍重現已核對附圖） | `scripts/question_quality.py`（內容指紋）、`scripts/repair_question_materials.py`、`scripts/visual_materials.py`（原卷附圖恢復與雜湊閘門）、`scripts/apply_answer_evidence.py`（只修來源可核對的答案）、`scripts/audit_question_db.py`、私人校對紀錄 `data/private/` | tests/test_question_quality.py；tests/test_authored_answers.py |
+| 題目校對及改編匯入 | `scripts/apply_question_reviews.py`（從來源範圍重現已核對附圖） | `scripts/question_quality.py`（內容指紋）、`scripts/repair_question_materials.py`（來源裁切與已填解答遮除）、`scripts/pdf_review_text.py`（基線選取已核對 PDF 文字）、`scripts/visual_materials.py`（原卷附圖恢復與雜湊閘門）、`scripts/apply_answer_evidence.py`（只修來源可核對的答案）、`scripts/audit_question_db.py`、私人校對紀錄 `data/private/` | tests/test_question_quality.py；tests/test_authored_answers.py |
 | MCP 全資料讀取、筆記管理及對話摘要 | `study_mcp.py` | `notes_mcp.py`、`src/Mcp.tsx`、`MCP.md`、共用 Auth OAuth | tests/test_mcp.py；tests/browser |
+| 測試資料隔離與保留 | `pytest.ini` | `scripts/test_server.py`（瀏覽器隔離服務） | pytest 只收集 tests/，成功暫存自動移除 |
 | 部署及反向代理 | `deploy/study.service` | `deploy/nginx-location.conf`、`README.md` | /study/api/health |
 
 ## 部署與交付入口
@@ -28,6 +29,7 @@
 
 每輪修改後核對並新增一筆，最多 20 筆，最新在前；純討論與唯讀查詢不新增。
 
+- 2026-10-21：核對 11412 地科題組、圖形選項與來源標示；有矛盾的原題以獨立改編版替換，保留來源與歷史。新增 PDF 基線選取、綁定範圍的解答遮除，改編說明不在作答前洩漏詳解；pytest 成功資料自動清理、失敗資料限量保留。
 - 2026-10-21：作答題型標籤將 single／multiple／written 等既有代碼轉為中文，沿用既有呈現入口，無路徑變更。
 - 2026-10-21：核對 11413 地科原卷，修復 49 題的答案殘字、題組、跨頁選項與附圖，原卷缺文題保留待補件，前端優先呈現明確綁定的題組文字；私人校對清冊可隨候選發布，重建重現附圖並核對圖片雜湊。
 - 2026-10-21：完整重建改為隔離候選與雜湊封存，發布保留恢復紀錄至資料庫交易驗證完成；新增並行發布防護，使用者資料及歷史題目版本不替換。
@@ -47,4 +49,3 @@
 - 2026-10-04：MCP 新增完整筆記管理、分類／圖譜查詢及遷移工具；獨立筆記寫入授權。
 - 2026-10-04：筆記擴為整個 Vault；新增固定 ID／分類、獨立編輯入口、關係圖與整理儀表板、垃圾桶及預覽式整批遷移。
 - 2026-10-03：新增 MCP 全資料讀取、獨立 OAuth 授權與學習摘要；補齊連接頁、手機導覽捲動及 discovery 部署入口。
-- 2026-09-29：核對功能入口、驗證與部署方式，建立精簡導航並統一 Codex 工作規則。

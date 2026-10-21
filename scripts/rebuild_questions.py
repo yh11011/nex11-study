@@ -135,7 +135,17 @@ def seal(root,source,stage):
     if (root/'data/study.db').exists():
         with sqlite3.connect(f'file:{root}/data/study.db?mode=ro',uri=True) as c:
             prior={r[0] for r in c.execute("select source_id from question_versions where active=1 and status='ready'")}
-        if prior-ready:raise ValueError('Rebuild disabled ready questions: '+', '.join(sorted(prior-ready)))
+        from scripts.question_quality import quality_problem
+        candidates=json.loads((stage/'data/catalog.json').read_text())['questions']
+        originals={q['source_id']:q for q in live['questions']}
+        replacements={q.get('original_source_id'):q['source_id'] for q in candidates
+                      if q.get('content_origin')=='adapted' and q['source_id'] in ready
+                      and q.get('original_source_id') in originals
+                      and q.get('source_sha256')==originals[q['original_source_id']].get('source_sha256')
+                      and not quality_problem(q,True)}
+        lost=prior-ready-set(replacements)
+        if lost:raise ValueError('Rebuild disabled ready questions: '+', '.join(sorted(lost)))
+        inputs['reviewed_replacements']={sid:replacements[sid] for sid in sorted(prior-ready)}
     inputs['files']={str(p.relative_to(stage)):digest(p) for p in generated_files(stage)}
     inputs['audit']={k:report[k] for k in ('active_questions','ready_questions','failed_ready_questions','passed')}
     (stage/'validated.json').write_text(json.dumps(inputs,ensure_ascii=False,indent=2))

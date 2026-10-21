@@ -139,7 +139,9 @@ types, extracts trustworthy text, creates crop review sheets, versions the
 catalog without deleting old question versions, and audits the resulting
 SQLite database. All raw writes occur in a private candidate directory. The
 command checks source/code/input hashes, complete coverage, and any loss of
-previously served questions before publication. It stops on the first failure.
+previously served questions before publication. An original may be retired only
+when a source-bound, content-verified adaptation explicitly replaces that source
+ID; the original and its historical versions remain present. It stops on the first failure.
 A successful final report has
 `"failed_ready_questions": 0` and `"passed": true`.
 
@@ -224,3 +226,10 @@ served by the website or committed to Git.
 `repair_question_materials.py` 從來源雜湊相符、已核對的 `crop_rects` 恢復題目附圖，記錄 `visual_materials` 的原卷範圍與 PNG SHA256。附圖補充文字題幹，不代表答案已逐題校對；未核對圖片與答案頁不可當作題面。匯入與讀取附圖時均檢查完整性。缺少完整題目／音檔的聽力資料保留待補件，不因結構檢查通過就開放作答。
 
 PDF 補匯以 `file_publication.py` 發布預先準備的 catalog、索引與清冊；錯誤時回復原檔，程序中斷時保留私人 journal，正式服務啟動時先恢復再讀取題庫。`--check` 不會執行恢復；若偵測尚未完成的發布，會明確中止驗證。完整重建也使用隔離候選、來源／內容雜湊閘門及同一發布 journal；資料庫驗證完成前不移除恢復紀錄。PDF 補匯取得發布鎖後再次核對輸入，拒絕覆寫並行發布的新版本。
+
+
+已校對的來源附圖可在私人清冊指定 `figure_redactions`（頁碼與 PDF 座標），排除來源中已填上的解答；裁切與遮除範圍都綁定 PNG 證據及內容指紋。重建會在記憶體中的 PDF 副本重現遮除，不修改來源 PDF，也不覆寫舊版圖片。跨出裁切範圍或沒有對應附圖的遮除會中止。`scripts/pdf_review_text.py` 使用文字基線選取已核對的來源行，避免數學／圈號字型異常大的邊界框打亂題目順序；不據此猜題組或答案。
+
+改編題公開來源說明由年度、科目與原題號產生；可能包含正解或推導的編輯理由只在交卷後的詳解提供，避免作答前由說明文字洩漏答案。
+
+`pytest.ini` 限定只收集 `tests/`，成功測試的隔離暫存會自動刪除，失敗測試依 `tmp_path_retention_count=1` 保留最近資料供除錯，避免每輪題庫整合測試留下數 GB 的 SQLite 副本。

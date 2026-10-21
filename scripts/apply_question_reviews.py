@@ -30,6 +30,10 @@ def materialize_review_assets(reviews, source, rendered):
             raise ValueError(f'{sid}: reviewed figures require one pinned source region per image')
         candidate = copy.deepcopy(q)
         candidate['crop_rects'] = [p['regions'][0] for p in proof]
+        candidate['figure_redactions'] = []
+        for item in proof:
+            for mask in item.get('redactions', []):
+                if mask not in candidate['figure_redactions']:candidate['figure_redactions'].append(mask)
         restore_crops(candidate, source, rendered)
         if candidate['images'] != q['images'] or candidate['visual_materials'] != proof:
             raise ValueError(f'{sid}: source figure no longer matches reviewed evidence')

@@ -137,3 +137,23 @@ def test_candidate_review_override_is_private_until_validated_publication(prepar
     assert (fresh/'data/private/question-reviews.json').read_bytes()==ledger.read_bytes()
     assert rebuild.file_snapshot(root)==before
     assert not (root/'data/private/question-reviews.json').exists()
+
+
+def test_ready_original_can_be_replaced_only_by_a_verified_source_bound_adaptation(prepared):
+    from scripts.question_quality import fingerprint
+    import copy
+    root,source,stage,db,old=prepared
+    original=copy.deepcopy(old['questions'][0]);original.update(status='disputed',issue='已建立純文字改編版本；原版保留供歷史紀錄查閱')
+    adaptation=copy.deepcopy(old['questions'][0]);adaptation.update(source_id=original['source_id']+'-adapted',
+        original_source_id=original['source_id'],content_origin='adapted',source_summary='Corrected source ambiguity')
+    adaptation['quality_review']={'status':'verified','fingerprint':fingerprint(adaptation)}
+    candidate={'questions':[original,adaptation]};(stage/'data/catalog.json').write_text(json.dumps(candidate))
+    with sqlite3.connect(stage/'data/study.db') as c:import_catalog_into(c,candidate)
+    (stage/'data/QUESTION_DB_AUDIT.json').write_text(json.dumps(rebuild.audit_db(stage/'data/study.db')))
+    report=rebuild.seal(root,source,stage)
+    assert report['reviewed_replacements']=={original['source_id']:adaptation['source_id']}
+    adaptation['quality_review']['fingerprint']='stale';candidate['questions'][1]=adaptation
+    (stage/'data/catalog.json').write_text(json.dumps(candidate))
+    # Even if a stale candidate DB calls the row ready, its proof cannot waive
+    # the no-regression gate.
+    with pytest.raises(ValueError,match='disabled ready questions'):rebuild.seal(root,source,stage)

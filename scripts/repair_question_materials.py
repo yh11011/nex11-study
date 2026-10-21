@@ -25,6 +25,8 @@ def restore_crops(question, source, rendered):
     if hashlib.sha256(pdf.read_bytes()).hexdigest()!=question['source_sha256']:
         raise ValueError('Figure source hash mismatch: '+question['source_id'])
     images,proofs=[],[]
+    redactions=question.get('figure_redactions') or []
+    applied=set()
     rendered.mkdir(parents=True,exist_ok=True)
     with fitz.open(pdf) as doc:
         for region in question['crop_rects']:
@@ -38,15 +40,31 @@ def restore_crops(question, source, rendered):
             page=doc[pn-1];rect=fitz.Rect(box)
             if rect.is_empty or not page.rect.contains(rect):
                 raise ValueError('Figure crop falls outside the page')
-            if contains_answer_material(page.get_text(clip=rect)):
+            masks=[]
+            for index,mask in enumerate(redactions):
+                if mask[0]!=pn:continue
+                cut=fitz.Rect(mask[1:])
+                if cut.is_empty or not page.rect.contains(cut):raise ValueError('Invalid figure redaction')
+                if not rect.intersects(cut):continue
+                if not rect.contains(cut):raise ValueError('Figure redaction crosses crop boundary')
+                masks.append(mask);applied.add(index)
+            view=page;temporary=None
+            if masks:
+                temporary=fitz.open();temporary.insert_pdf(doc,from_page=pn-1,to_page=pn-1);view=temporary[0]
+                for mask in masks:view.add_redact_annot(fitz.Rect(mask[1:]),fill=(1,1,1))
+                view.apply_redactions(images=0,graphics=0)
+            if contains_answer_material(view.get_text(clip=rect)):
                 raise ValueError('Figure crop contains answer material')
-            identity=json.dumps([question['source_sha256'],region],sort_keys=True)
+            identity=json.dumps([question['source_sha256'],region]+([masks] if masks else []),sort_keys=True)
             name='figure-'+hashlib.sha256(identity.encode()).hexdigest()[:24]+'.png'
             path=rendered/name
-            if not path.exists():page.get_pixmap(matrix=fitz.Matrix(2,2),clip=rect,alpha=False).save(path)
+            if not path.exists():view.get_pixmap(matrix=fitz.Matrix(2,2),clip=rect,alpha=False).save(path)
             images.append(name)
             proofs.append({'file':name,'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
                            'source_sha256':question['source_sha256'],'regions':[region],'verification':'source_crop'})
+            if masks:proofs[-1]['redactions']=masks
+            if temporary is not None:temporary.close()
+    if len(applied)!=len(redactions):raise ValueError('Figure redaction does not belong to a crop')
     question.update(images=images,visual_materials=proofs)
 
 

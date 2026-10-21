@@ -78,3 +78,28 @@ def test_materializing_reviewed_assets_rejects_stale_or_changed_proof(tmp_path,m
     elif mode=='crop':checked['visual_materials'][0]['regions'][0][2]+=10
     else:checked['visual_materials'][0]['sha256']='e'*64
     with pytest.raises(ValueError):materialize_review_assets({checked['source_id']:{'question':checked}},root,tmp_path/'fresh')
+
+
+def test_reviewed_redaction_removes_source_answer_without_modifying_pdf(tmp_path,monkeypatch):
+    from scripts.apply_question_reviews import materialize_review_assets
+    root,pdf=source(tmp_path)
+    with fitz.open(pdf) as doc:
+        doc[0].insert_text((120,130),'KEY');doc.saveIncr()
+    original=pdf.read_bytes();q=question(pdf);q['figure_redactions']=[[1,110,110,170,145]]
+    rendered=tmp_path/'redacted';result,_=repair({'questions':[q]},root,rendered);checked=result['questions'][0]
+    proof=checked['visual_materials'][0];assert proof['redactions']==q['figure_redactions']
+    assert pdf.read_bytes()==original
+    fresh=tmp_path/'fresh';monkeypatch.setenv('STUDY_RENDERED',str(fresh))
+    materialize_review_assets({checked['source_id']:{'question':checked}},root,fresh)
+    assert not visual_problem(checked)
+    # Compare a document region containing the printed key, not just PNG bytes.
+    raster=fitz.Pixmap(str(fresh/checked['images'][0]));box=fitz.IRect(180,160,300,230)
+    assert all(raster.pixel(x,y)==(255,255,255) for y in range(box.y0,box.y1) for x in range(box.x0,box.x1))
+    unmasked=question(pdf);plain,_=repair({'questions':[unmasked]},root,tmp_path/'plain')
+    assert plain['questions'][0]['images']!=checked['images']
+
+
+@pytest.mark.parametrize('mask',[[1,10,40,100,100],[2,40,40,100,100]])
+def test_redactions_must_belong_to_a_single_reviewed_crop(tmp_path,mask):
+    root,pdf=source(tmp_path);q=question(pdf);q['figure_redactions']=[mask]
+    with pytest.raises(ValueError):repair({'questions':[q]},root,tmp_path/'rendered')
