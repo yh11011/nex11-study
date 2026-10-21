@@ -182,3 +182,9 @@ are deactivated rather than deleted, while new sessions select only active
 ```
 
 檢查同時比對原始 PDF 清冊、逐題 Markdown、已核對 PDF 題號與資料庫的 active source IDs，報告位於 `data/private/term-import-coverage.json`。覆蓋完整不代表內容與答案逐題校對完成。重建題庫與原卷索引時，須一併還原私人題號範圍清冊。
+
+### 題目查詢與學期
+
+`GET /study/api/questions` 保持陣列回應，預設每頁 100 題；支援 `offset` 與 `limit`（1–200），回應標頭 `X-Total-Count` 為篩選後總數，`X-Next-Offset` 為下一頁位置（末頁為空字串）。仍需登入，回應不包含答案。`semester=1` / `semester=2` 可分別查上下學期；建立練習同樣支援 `semester`，省略或填 0 時涵蓋全部學期。
+
+原卷清單 `GET /study/api/library?track=term&q=...` 可查題幹、科目與年度；查詢不包含參考答案，也不搜尋無權讀取的私人試卷。原卷進度尚未保存時，瀏覽器依帳號與原卷保留本機草稿；保存失敗或儲存期間的後續編輯不會被清除。

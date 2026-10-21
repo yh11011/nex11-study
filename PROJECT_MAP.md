@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | 作答、題目、紀錄及登入 API | `app.py` | `tests/test_api.py`、`tests/test_batch_submission.py` | pytest tests/test_api.py tests/test_batch_submission.py |
 | 前端主流程與整組交卷／檢討 | `src/main.tsx` | `src/sessionWork.ts`（跨題答案與同步佇列）、`src/style.css`、`src/MathText.tsx`（公式顯示） | npm run build；tests/browser/batch.spec.ts、tests/browser/math.spec.ts |
-| 完整段考／學測原卷、逐題索引與進度 | `library.py` | `src/Library.tsx`、`src/PaperReader.tsx`、`scripts/build_exam_materials.py`、私人清冊 `data/private/` | tests/test_library.py、tests/test_exam_materials.py；tests/browser/papers.spec.ts |
+| 完整段考／學測原卷、逐題索引與進度 | `library.py` | `src/Library.tsx`、`src/libraryDraft.ts`（帳號隔離的原卷進度草稿）、`src/PaperReader.tsx`、`scripts/build_exam_materials.py`、私人清冊 `data/private/` | tests/test_library.py、tests/test_exam_materials.py；tests/browser/papers.spec.ts |
 | 筆記 | `notes.py` | `notes_vault.py`、`src/Notes.tsx`、`src/notes.css`、`tests/test_notes.py` | tests/test_notes.py；tests/browser/notes.spec.ts |
 | CTF 主線、提示、補強與本機 sandbox | `ctf_path.py`、`ctf_learning.py` | `ctf_education.py`（自有教材）、`ctf_readiness.py`、`ctf_runtime.py`、`sandbox/run_verified.py`、`library.py`、`src/CtfLearningPath.tsx`；規格見 `docs/CTF_LEARNING_PATH.md` | tests/test_ctf_learning.py、tests/test_ctf_path_acceptance.py；tests/browser/ctf-path.spec.ts；scripts/audit_ctf_path.py |
 | CTF 分類題庫與原題匯入 | `ctf_series.py` | `src/CtfSeries.tsx`、`scripts/import_ctf.py`、`scripts/prepare_ctf_path.py`（保留原題的主線 overlay）、`tests/test_ctf_series.py` | tests/test_ctf_series.py |
@@ -22,10 +22,13 @@
 
 筆記入口：`/study/#notes` 提供知識檢視與分類；`/study/editor/` 提供獨立編輯工作區。私人 Git bare 快取、索引與遷移預覽位於 `data/private/`，不提交。
 
+網站稽核修復追蹤：`docs/SITE_REPAIR_PROGRESS.md` 記錄完整範圍、驗收與未完成事項。
+
 ## 最近更新
 
 每輪修改後核對並新增一筆，最多 20 筆，最新在前；純討論與唯讀查詢不新增。
 
+- 2026-10-21：新增原卷進度本機草稿與未存提醒、上下學期選題、保護權限的題幹全文搜尋；題庫介面延遲載入並拆分 React／公式資源。新增網站修復驗收追蹤，題庫內容與素材仍另行處理。
 - 2026-10-20：補齊 17 份 PDF-only 段考的 326 筆實際題號，總題庫 5,918 筆；155 份原卷與 5,257 份 Markdown 覆蓋檢查通過。新增題目維持待校對，原有 ready 2,403 題不變；重建加入逐題／資料庫完整性閘門，私人 PDF 題號範圍在重建原卷索引時保留。
 - 2026-10-19：擴展高二全學年 6 次段考（上學期 1~3 次、下學期 1~3 次）9 科目 Markdown 題目匯入（PDF-only 漏卷於 2026-10-20 補齊），擴展掃描與題型正規化管線，新增地理科目支援與段考篩選，題庫有效題目擴展至 5,592 題（2,403 題 ready，0 結構錯誤）。
 - 2026-10-19：新增九階段 40 題 CTF 主線、12 題自有教材、學習事件／提示／補強與學習卡；既有固定映像加入一鍵本機 lifecycle、動態埠與 readiness 證據，保留分類瀏覽及原題進度。

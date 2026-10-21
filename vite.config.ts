@@ -1,3 +1,3 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-export default defineConfig({base:'/study/',plugins:[react()],server:{proxy:{'/study/api':{target:'http://127.0.0.1:8160'}}}});
+export default defineConfig({base:'/study/',plugins:[react()],build:{rollupOptions:{output:{manualChunks(id){if(id.includes('/node_modules/katex/'))return 'math-vendor';if(/\/node_modules\/(react|react-dom|scheduler)\//.test(id))return 'react-vendor';}}}},server:{proxy:{'/study/api':{target:'http://127.0.0.1:8160'}}}});

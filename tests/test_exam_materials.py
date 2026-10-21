@@ -136,3 +136,13 @@ def test_answer_repair_does_not_enable_questions_or_change_grading():
         apply_answers({'questions':[changed]},{'legacy':fix})
     with pytest.raises(ValueError,match='source changed'):
         apply_answers({'questions':[{**q,'source_sha256':'other'}]},{'legacy':fix})
+
+
+def test_paper_search_matches_prompts_without_leaking_answer_or_private_index(paper_client):
+    c=paper_client
+    rows=c.get('/study/api/library?track=gsat&q=Synthetic',headers=auth('2')).json()
+    assert [r['id'] for r in rows]==['public-paper']
+    assert c.get('/study/api/library?track=gsat&q=SECRET',headers=auth('2')).json()==[]
+    assert c.get('/study/api/library?track=term&q=Synthetic',headers=auth('2')).json()==[]
+    assert len(c.get('/study/api/library?track=term&q=Synthetic',headers=auth('1')).json())==1
+    assert c.get('/study/api/library?track=gsat&q='+('a'*201),headers=auth('2')).status_code==422

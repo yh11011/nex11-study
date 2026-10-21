@@ -109,3 +109,52 @@ test('PDF-only scanned paper has real question numbers and preserves pending rev
  await expect.poll(()=>page.locator('.paper-sheet img').evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBeGreaterThan(0);
  await page.screenshot({path:'test-results/pdf-only-question-index.png',fullPage:true});
 });
+
+test('paper progress draft survives back navigation and reload; save clears only accepted draft',async({page})=>{
+ await login(page);
+ await page.goto('/study/#term');
+ await page.locator('.subject-card').first().click();
+ await page.getByLabel('練習筆記').fill('未保存的原卷筆記');
+ await page.getByRole('button',{name:'← 返回清單',exact:true}).click();
+ await page.locator('.subject-card').first().click();
+ await expect(page.getByLabel('練習筆記')).toHaveValue('未保存的原卷筆記');
+ await expect(page.getByText('已還原未保存的練習草稿。')).toBeVisible();
+ page.on('dialog',d=>d.accept());
+ await page.reload();
+ await page.locator('.subject-card').first().click();
+ await expect(page.getByLabel('練習筆記')).toHaveValue('未保存的原卷筆記');
+ let release:()=>void=()=>{},entered:()=>void=()=>{};
+ const waiting=new Promise<void>(r=>{release=r}),started=new Promise<void>(r=>{entered=r});
+ await page.route('**/library/*/progress',async route=>{entered();await waiting;await route.continue()});
+ await page.getByRole('button',{name:'保存進度',exact:true}).click();
+ await started;
+ await page.getByLabel('練習筆記').fill('儲存期間新增的內容');
+ release();
+ await expect(page.getByText('筆記已儲存',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'← 返回清單',exact:true}).click();
+ await page.locator('.subject-card').first().click();
+ await expect(page.getByLabel('練習筆記')).toHaveValue('儲存期間新增的內容');
+ await page.unroute('**/library/*/progress');
+ await page.getByRole('button',{name:'保存進度',exact:true}).click();
+ await expect(page.getByText('筆記已儲存',{exact:true})).toBeVisible();
+ expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('study_library_draft:')).length)).toBe(0);
+});
+
+test('failed paper save preserves local draft and search matches question text',async({page})=>{
+ await login(page);
+ await page.goto('/study/#term');
+ await page.locator('.subject-card').first().click();
+ await page.getByLabel('練習筆記').fill('離線時仍要保留');
+ await page.route('**/library/*/progress',route=>route.fulfill({status:503,json:{detail:'isolated save failed'}}));
+ await page.getByRole('button',{name:'保存進度',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('isolated save failed');
+ await page.getByRole('button',{name:'← 返回清單',exact:true}).click();
+ await page.locator('.subject-card').first().click();
+ await expect(page.getByLabel('練習筆記')).toHaveValue('離線時仍要保留');
+ await page.getByRole('button',{name:'← 返回清單',exact:true}).click();
+ const searched=page.waitForResponse(r=>r.url().includes('/api/library?')&&r.url().includes('q=%E5%BD%88%E7%B0%A7'));
+ await page.getByLabel('搜尋題目或年度').fill('彈簧');
+ await searched;
+ await expect.poll(()=>page.locator('.subject-card').count()).toBeGreaterThan(0);
+ await expect(page.locator('.subject-card').filter({hasText:'物理'}).first()).toBeVisible();
+});

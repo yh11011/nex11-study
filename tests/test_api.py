@@ -370,3 +370,34 @@ def test_question_feedback_flow(client):
     # Guest retrieval
     g_list=client.get(f'/study/api/questions/{qid}/feedback',headers=guest_auth).json()
     assert len(g_list)==1 and g_list[0]['id']==g_fb['id']
+
+
+def test_semester_filter_separates_same_year_and_exam(client):
+    catalog=client.get('/study/api/catalog',headers=auth()).json()
+    assert next(s for s in catalog['subjects'] if s['name']=='物理')['semesters']==[1,2]
+    groups=[]
+    for semester in (1,2):
+        rows=client.get(f'/study/api/questions?subject=物理&year=112&exam=1&semester={semester}',headers=auth()).json()
+        assert rows and all(q['semester']==semester and q['exam']==1 and q['year']==112 for q in rows)
+        session=start(client,subject='物理',year=112,exam=1,semester=semester)
+        assert session['filters']['semester']==semester
+        assert all(q['semester']==semester for q in session['questions'])
+        groups.append({q['source_id'] for q in rows})
+    assert not groups[0]&groups[1]
+    assert client.post('/study/api/sessions',headers=auth(),json={'semester':3}).status_code==422
+    assert client.get('/study/api/questions?semester=3',headers=auth()).status_code==422
+
+
+def test_question_list_is_bounded_and_can_be_paged_without_answers(client):
+    first=client.get('/study/api/questions?limit=17',headers=auth())
+    second=client.get('/study/api/questions?limit=17&offset=17',headers=auth())
+    assert len(first.json())==len(second.json())==17
+    assert first.headers['x-next-offset']=='17' and second.headers['x-next-offset']=='34'
+    assert not {q['id'] for q in first.json()}&{q['id'] for q in second.json()}
+    assert int(first.headers['x-total-count'])>100
+    assert len(client.get('/study/api/questions',headers=auth()).json())==100
+    last=client.get('/study/api/questions?offset='+first.headers['x-total-count'],headers=auth())
+    assert last.json()==[] and last.headers['x-next-offset']==''
+    assert not any({'answer','correct','answer_images'} & q.keys() for q in first.json()+second.json())
+    assert client.get('/study/api/questions?limit=201',headers=auth()).status_code==422
+    assert client.get('/study/api/questions?offset=-1',headers=auth()).status_code==422

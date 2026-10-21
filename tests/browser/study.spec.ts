@@ -70,6 +70,7 @@ test("school exam uses subject dropdown and exam-or-concept selection", async ({
   await expect(page.getByLabel("段考次別").locator("option")).toHaveCount(4);
   await page.getByLabel("選擇科目").selectOption("物理");
   await page.getByLabel("段考次別").selectOption("1");
+  await page.getByLabel("學期", {exact:true}).selectOption("2");
   await page.getByRole("button",{name:"開始練習",exact:true}).click();
   await expect(page.locator(".question-panel")).toBeVisible();
   await expect(page.getByRole("heading",{name:"物理練習"})).toBeVisible();

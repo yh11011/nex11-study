@@ -2,7 +2,7 @@
 import hashlib,hmac,json,time,os
 from pathlib import Path
 from typing import Literal
-from fastapi import Depends,Header,HTTPException
+from fastapi import Depends,Header,HTTPException,Query
 from fastapi.responses import FileResponse,Response
 from functools import lru_cache
 import fitz
@@ -85,8 +85,19 @@ def install(app,db,user,root):
         username=claims.get('username') or claims.get('display_name') or ('訪客' if uid.startswith('guest_') else uid)
         return {'id':uid,'role':role,'username':username}
     @app.get('/study/api/library')
-    def listing(track:Literal['gsat','ctf','term']='gsat',uid=Depends(user)):
-        return [safe(i,uid) for i in all_items() if i['track']==track and allowed(i,uid)]
+    def listing(track:Literal['gsat','ctf','term']='gsat',uid=Depends(user),q:str=Query(default='',max_length=200)):
+        terms=q.casefold().split() if isinstance(q,str) else []
+        def matches(item):
+            if not terms:return True
+            text=' '.join(str(item.get(k,'')) for k in ('title','year','subject','description'))
+            if item['track'] in ('term','gsat'):
+                # Search only prompt fields. Private answer text is never searched
+                # for public readers, even indirectly via a matching paper ID.
+                text+=' '+ ' '.join(str(row.get(k,'')) for row in indexed_questions(item)
+                                     for k in ('stem','number','section','options'))
+            text=text.casefold()
+            return all(term in text for term in terms)
+        return [safe(i,uid) for i in all_items() if i['track']==track and allowed(i,uid) and matches(i)]
     @app.get('/study/api/library/{iid}')
     def detail(iid:str,uid=Depends(user)):return safe(get(iid,uid),uid)
     def resolve_asset(item,index,uid):

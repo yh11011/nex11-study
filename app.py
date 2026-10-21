@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Header, Response
+from fastapi import Depends, FastAPI, HTTPException, Header, Response, Query
 from fastapi.responses import FileResponse
 from jose import jwt, JWTError
 from pydantic import BaseModel, Field
@@ -242,6 +242,7 @@ def unpack(row):
     q = json.loads(row['content'])
     q.update(id=row['id'], version=row['version'])
     q['exam'] = exam_number(q)
+    q['semester'] = semester_number(q)
     # If content was not migrated into structured schema (legacy version),
     # provide non-breaking fallback so display works without changing historical version
     if 'stem' not in q:
@@ -269,16 +270,24 @@ def unpack(row):
     return q
 
 
-def exam_number(q):
+def exam_coordinates(q):
     if q['subject'] == 'APCS':
-        return 0
+        return (0, 0)
     match = re.search(r'(?<!\d)(?:11\d|12\d)([12])([123])(?=\D)', q.get('source', ''))
-    return int(match.group(2)) if match else 0
+    return (int(match.group(1)), int(match.group(2))) if match else (0, 0)
+
+
+def exam_number(q):
+    return exam_coordinates(q)[1]
+
+
+def semester_number(q):
+    return exam_coordinates(q)[0]
 
 
 def public(q):
     fields = (
-        'id', 'source_id', 'version', 'subject', 'year', 'exam', 'number',
+        'id', 'source_id', 'version', 'subject', 'year', 'semester', 'exam', 'number',
         'kind', 'grading', 'concept', 'body', 'options', 'images', 'page',
         'source', 'status', 'stem', 'choices', 'interaction_kind',
         'passage_id', 'passage_text',
@@ -384,16 +393,20 @@ def catalog(uid=Depends(user)):
         group = [q for q in qs if q['subject']==name]
         subjects.append({'name':name,'ready':sum(q['status']=='ready' for q in group),'pending':sum(q['status']!='ready' for q in group),
                          'concepts':sorted(set(q['concept'] for q in group if q['status']=='ready')),
+                         'semesters':sorted(set(q['semester'] for q in group if q['status']=='ready' and q['semester'])),
                          'exams':sorted(set(q['exam'] for q in group if q['status']=='ready' and q['exam'])),
                          'years':sorted(set(q['year'] for q in group if q['status']=='ready' and q['year']))})
     return {'subjects':subjects,'years':[112,113,114]}
 
 
 @app.get('/study/api/questions')
-def questions(subject: str = '', concept: str = '', year: int = 0, exam: int = 0, uid=Depends(user)):
+def questions(response: Response, subject: str = '', concept: str = '', year: int = 0, exam: int = 0, semester: int = Query(default=0,ge=0,le=2), offset: int = Query(default=0,ge=0), limit: int = Query(default=100,ge=1,le=200), uid=Depends(user)):
     with db() as c:
         qs = [unpack(r) for r in c.execute("SELECT * FROM question_versions WHERE active=1 AND status='ready'")]
-    return [public(q) for q in qs if (not subject or q['subject']==subject) and (not concept or q['concept']==concept) and (not year or q['year']==year) and (not exam or q['exam']==exam)]
+    filtered=[q for q in qs if (not subject or q['subject']==subject) and (not concept or q['concept']==concept) and (not year or q['year']==year) and (not exam or q['exam']==exam) and (not semester or q['semester']==semester)]
+    response.headers['X-Total-Count']=str(len(filtered))
+    response.headers['X-Next-Offset']=str(offset+limit) if offset+limit<len(filtered) else ''
+    return [public(q) for q in filtered[offset:offset+limit]]
 
 
 class NewSession(BaseModel):
@@ -401,6 +414,7 @@ class NewSession(BaseModel):
     concept: str = Field(default='', max_length=200)
     year: int = 0
     exam: Literal[0,1,2,3] = 0
+    semester: Literal[0,1,2] = 0
     count: Literal[5,10,20] = 10
     mode: Literal['practice','review','recommended'] = 'practice'
 
@@ -445,7 +459,7 @@ def new_session(body: NewSession, uid=Depends(user)):
                 if len(choices) < 2:
                     return False
             return True
-        qs=[q for q in qs if is_stable(q) and q['subject']==body.subject and (not body.concept or q['concept']==body.concept) and (not body.year or q['year']==body.year) and (not body.exam or q['exam']==body.exam)]
+        qs=[q for q in qs if is_stable(q) and q['subject']==body.subject and (not body.concept or q['concept']==body.concept) and (not body.year or q['year']==body.year) and (not body.exam or q['exam']==body.exam) and (not body.semester or q['semester']==body.semester)]
         def rank(q):
             r=latest.get(q['source_id'])
             if not r: return (0,0,q['source_id'])

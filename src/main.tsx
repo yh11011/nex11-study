@@ -34,7 +34,7 @@ import {
 import { MathText } from "./MathText";
 import "katex/dist/katex.min.css";
 import "./style.css";
-import { Library } from "./Library";
+const Library = React.lazy(() => import("./Library").then(m => ({default:m.Library})));
 const Notes = React.lazy(() => import("./Notes").then(m => ({default:m.Notes})));
 import { Mcp } from "./Mcp";
 import { useSessionWork, hasAnswer } from "./sessionWork";
@@ -46,6 +46,7 @@ type Question = {
   subject: string;
   year: number;
   exam?: number;
+  semester?: number;
   number: string;
   kind: string;
   concept: string;
@@ -137,6 +138,7 @@ type Catalog = {
     pending: number;
     concepts: string[];
     exams: number[];
+    semesters: number[];
     years: number[];
   }[];
   years: number[];
@@ -381,9 +383,9 @@ function App() {
                 {error} <button onClick={updated}>重試</button>
               </div>
             )}
-            {active === "term" && <Library key={token+"term"} track="term" initialId={route.split("/")[1]} api={api} token={token}/>}
-            {active === "gsat" && (access?.gsat ? <Library key={token+"gsat"} track="gsat" api={api} token={token}/> : <p>此帳號沒有可存取的學測資料。</p>)}
-            {active === "ctf" && <Library key={token+"ctf"} track="ctf" api={api} token={token} />}
+            {active === "term" && <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"term"} track="term" initialId={route.split("/")[1]} api={api} token={token}/></React.Suspense>}
+            {active === "gsat" && (access?.gsat ? <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"gsat"} track="gsat" api={api} token={token}/></React.Suspense> : <p>此帳號沒有可存取的學測資料。</p>)}
+            {active === "ctf" && <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"ctf"} track="ctf" api={api} token={token} /></React.Suspense>}
             {active === "mcp" && <Mcp key={uid} api={api} />}
             {active === "notes" && <React.Suspense fallback={<p>正在載入筆記工作區…</p>}><Notes key={uid} api={api} uid={uid} editor={editor} /></React.Suspense>}
             {active === "information" && <><h1>資訊類</h1><div className="subject-grid"><button className="subject-card" onClick={() => navigate("practice/APCS")}><h2>APCS</h2><p>程式識讀、演算法與資料結構</p></button><button className="subject-card" onClick={() => navigate("ctf")}><h2>CTF</h2><p>CSAW 題庫、旗標驗證與五日練習</p></button></div></>}
@@ -697,12 +699,14 @@ function Practice({
     [concept, setConcept] = useState(""),
     [selection, setSelection] = useState<"exam" | "concept">("exam"),
     [exam, setExam] = useState(""),
+    [semester, setSemester] = useState(""),
     [year, setYear] = useState(""),
     [count, setCount] = useState(10),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   useEffect(() => {
     setSubject(decodeURIComponent(route.split("/")[1] || "數學 A"));
+    setSemester("");
     const routeConcept = decodeURIComponent(route.split("/")[2] || "");
     setConcept(routeConcept);
     setSelection(routeConcept || route.split("/")[1] === "APCS" ? "concept" : "exam");
@@ -721,6 +725,7 @@ function Practice({
           concept: selection === "concept" ? concept : "",
           exam: !isApcs && selection === "exam" ? Number(selectedExam) : 0,
           year: Number(year),
+          semester: isApcs ? 0 : Number(semester),
           count,
           mode: recommended ? "recommended" : mode,
         }),
@@ -750,7 +755,7 @@ function Practice({
         {!isApcs && <p><a href="#term">閱讀全部段考原卷與逐題索引 →</a></p>}
         <label className="practice-subject-select">選擇科目
           <select aria-label="選擇科目" value={subject} onChange={(e) => {
-            setSubject(e.target.value); setConcept(""); setExam(""); setYear("");
+            setSubject(e.target.value); setConcept(""); setExam(""); setSemester(""); setYear("");
             setSelection(e.target.value === "APCS" ? "concept" : "exam");
           }}>
             {catalog?.subjects.filter(s => decodeURIComponent(route.split("/")[1] || "") === "APCS" ? s.name === "APCS" : s.name !== "APCS").map(s =>
@@ -768,6 +773,12 @@ function Practice({
           </select>
         </label>}
         <div className="form-grid">
+          {!isApcs && <label>學期
+            <select aria-label="學期" value={semester} onChange={e=>setSemester(e.target.value)}>
+              <option value="">全部學期</option>
+              {(subjectInfo?.semesters || []).map(n=><option key={n} value={n}>{n===1?'上學期':'下學期'}</option>)}
+            </select>
+          </label>}
           {!isApcs && selection === "exam" ? <label>段考次別
             <select aria-label="段考次別" value={selectedExam} onChange={e => setExam(e.target.value)}>
               <option value="">所有已收錄段考</option>
