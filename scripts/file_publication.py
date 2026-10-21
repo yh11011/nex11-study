@@ -60,7 +60,14 @@ def recover_publication(journal):
     with _locked(journal):return _recover(journal)
 
 
-def publish_files(updates,journal):
+def publish_files(updates,journal,finalize=None,validate=None):
+    """Publish prepared files, retaining recovery data through final validation.
+
+    finalize runs under the publication lock after all files have been written.
+    A failure restores metadata; a process interruption leaves recovery evidence.
+    Callers that also commit a database must reconcile it from the restored
+    catalog before restarting readers (the API does this at startup).
+    """
     journal=Path(journal)
     updates={Path(path).absolute():data for path,data in updates.items()}
     for path,data in updates.items():
@@ -69,6 +76,7 @@ def publish_files(updates,journal):
         if not isinstance(data,bytes):raise TypeError('Publication bytes must be prepared in advance')
     with _locked(journal):
         _recover(journal)
+        if validate is not None:validate()
         backup=Path(tempfile.mkdtemp(prefix='study-publication-',dir=journal.parent))
         entries=[]
         try:
@@ -81,6 +89,7 @@ def publish_files(updates,journal):
                 entries.append(entry)
             _write(journal,json.dumps({'backup_dir':str(backup),'entries':entries}).encode())
             for entry in entries:_write(Path(entry['target']),updates[Path(entry['target'])],entry['mode'])
+            if finalize is not None:finalize()
         except Exception:
             if journal.exists():_recover(journal)
             else:shutil.rmtree(backup)

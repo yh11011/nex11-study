@@ -156,12 +156,16 @@ def audit_db(db_path: Path) -> dict:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     try:
-        rows = conn.execute(
-            "SELECT id, source_id, status, content FROM question_versions WHERE active=1 ORDER BY source_id"
-        ).fetchall()
+        return audit_connection(conn, db_path)
     finally:
         conn.close()
 
+
+def audit_connection(conn, db_path):
+    """Audit the caller's transaction, including changes not yet committed."""
+    rows = conn.execute(
+        "SELECT id, source_id, status, content FROM question_versions WHERE active=1 ORDER BY source_id"
+    ).fetchall()
     failures = []
     subjects = Counter()
     origins = Counter()

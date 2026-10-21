@@ -127,8 +127,8 @@ Question Markdown and PDFs are build-time inputs only.  The running API serves
 the versioned JSON stored in SQLite (`question_versions.content`) and never
 reads the vault, Markdown, or PDFs for a practice request.
 
-Run the complete fail-closed rebuild (the optional second argument is the
-SQLite database to update):
+Run the complete fail-closed rebuild (production publication uses its configured
+SQLite database):
 
 ```bash
 ./scripts/rebuild_questions.sh /home/ubuntu/study-source data/study.db
@@ -137,12 +137,40 @@ SQLite database to update):
 The command builds the catalog, repairs question groups and answerless choice
 types, extracts trustworthy text, creates crop review sheets, versions the
 catalog without deleting old question versions, and audits the resulting
-SQLite database.  It stops on the first failure.  A successful final report has
+SQLite database. All raw writes occur in a private candidate directory. The
+command checks source/code/input hashes, complete coverage, and any loss of
+previously served questions before publication. It stops on the first failure.
+A successful final report has
 `"failed_ready_questions": 0` and `"passed": true`.
 
 Existing attempts, drafts, and sessions are preserved: old question versions
 are deactivated rather than deleted, while new sessions select only active
 `ready` rows.
+
+To build and inspect a candidate without changing the deployed catalog or DB:
+
+```bash
+./scripts/rebuild_questions.sh /home/ubuntu/study-source data/study.db --candidate-only --output /tmp/study-candidate
+# After inspecting the reported candidate and its build.log:
+.venv/bin/python scripts/rebuild_questions.py --publish /tmp/study-candidate
+```
+
+`--publish` rejects a candidate if any sealed artifact, source document, code,
+private review, live catalog or index has changed. Immutable images are installed
+before metadata; existing image names cannot be overwritten with different bytes.
+For the configured production working copy, the final publication stops the
+running `study.service`, backs up SQLite into `data/private/rebuild-backups/`,
+imports versions into the **current** live DB, audits inside that transaction,
+and checks every user table and historical question version before commit. It
+then starts the service. The candidate DB never replaces live user data. Inspect
+`data/private/rebuild-publication.json` for the latest publication evidence.
+
+Metadata recovery stays available until database validation has committed. If a
+process is interrupted, normal service startup restores the previous metadata
+and reimports that catalog, keeping any historical versions already inserted.
+The internal `build_question_candidate.sh` refuses to run in the live working
+copy. Candidate logs, source PDFs, and backup DBs remain private and are not
+served by the website or committed to Git.
 
 ### 題目校對與純文字改編
 
@@ -193,4 +221,4 @@ are deactivated rather than deleted, while new sessions select only active
 
 `repair_question_materials.py` 從來源雜湊相符、已核對的 `crop_rects` 恢復題目附圖，記錄 `visual_materials` 的原卷範圍與 PNG SHA256。附圖補充文字題幹，不代表答案已逐題校對；未核對圖片與答案頁不可當作題面。匯入與讀取附圖時均檢查完整性。缺少完整題目／音檔的聽力資料保留待補件，不因結構檢查通過就開放作答。
 
-PDF 補匯以 `file_publication.py` 發布預先準備的 catalog、索引與清冊；錯誤時回復原檔，程序中斷時保留私人 journal，正式服務啟動時先恢復再讀取題庫。`--check` 不會執行恢復；若偵測尚未完成的發布，會明確中止驗證。完整重建流程的候選發布改造仍見修復追蹤。
+PDF 補匯以 `file_publication.py` 發布預先準備的 catalog、索引與清冊；錯誤時回復原檔，程序中斷時保留私人 journal，正式服務啟動時先恢復再讀取題庫。`--check` 不會執行恢復；若偵測尚未完成的發布，會明確中止驗證。完整重建也使用隔離候選、來源／內容雜湊閘門及同一發布 journal；資料庫驗證完成前不移除恢復紀錄。PDF 補匯取得發布鎖後再次核對輸入，拒絕覆寫並行發布的新版本。

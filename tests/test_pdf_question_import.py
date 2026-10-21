@@ -125,3 +125,24 @@ def test_pdf_import_preflights_all_metadata_targets(tmp_path):
     with pytest.raises(ValueError,match='Invalid publication target'):
         run(catalog,tmp_path,tmp_path/'rendered',tmp_path/'report.json')
     assert catalog.read_bytes()==old and (tmp_path/'term.json').read_bytes()==old_term
+
+
+def test_pdf_import_rejects_a_concurrently_published_catalog(tmp_path,monkeypatch):
+    import json
+    from scripts import file_publication
+    from scripts.import_pdf_questions import run
+    paper,layout=fixture(tmp_path)
+    paper.update(question_index='exam-index/sample.json',question_count=0)
+    (tmp_path/'exam-index').mkdir()
+    (tmp_path/'term.json').write_text(json.dumps([paper]))
+    (tmp_path/'term-pdf-layouts.json').write_text(json.dumps({'papers':[layout]}))
+    catalog=tmp_path/'catalog.json';catalog.write_text(json.dumps({'papers':[],'questions':[]}))
+    publication=file_publication.publish_files
+    def concurrent(updates,journal,**kwargs):
+        catalog.write_bytes(b'{"papers":[],"questions":[],"newer_publication":true}')
+        return publication(updates,journal,**kwargs)
+    monkeypatch.setattr(file_publication,'publish_files',concurrent)
+    with pytest.raises(ValueError,match='metadata changed'):
+        run(catalog,tmp_path,tmp_path/'rendered',tmp_path/'report.json')
+    assert json.loads(catalog.read_text())['newer_publication'] is True
+    assert not (tmp_path/'exam-index/sample.json').exists()

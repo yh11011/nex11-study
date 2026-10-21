@@ -140,9 +140,15 @@ def run(catalog_path, private, rendered, report_path, check=False, db_path=None,
     journal=private/'term-publication-journal.json'
     if check and journal.exists():raise ValueError('Unfinished term publication; recovery is required before auditing')
     if not check:recover_publication(journal)
-    catalog = json.loads(catalog_path.read_text())
-    papers = json.loads((private / 'term.json').read_text())
-    layouts = load_layouts(private)
+    inputs={path:path.read_bytes() if path.exists() else None for path in
+            (catalog_path,private/'term.json',private/'term-pdf-layouts.json',private/'exam-materials-report.json')}
+    catalog = json.loads(inputs[catalog_path])
+    papers = json.loads(inputs[private/'term.json'])
+    raw_layouts=inputs[private/'term-pdf-layouts.json']
+    layouts = json.loads(raw_layouts)['papers'] if raw_layouts else []
+    for paper in papers:
+        path=private/paper['question_index']
+        inputs[path]=path.read_bytes() if path.exists() else None
     by_source = {p['source_filename']: p for p in papers}
     if len({p['source_filename'] for p in layouts}) != len(layouts):
         raise ValueError('Duplicate PDF layouts')
@@ -188,11 +194,15 @@ def run(catalog_path, private, rendered, report_path, check=False, db_path=None,
         updates[private/'term.json']=json.dumps(papers,ensure_ascii=False,indent=2).encode()
         inventory_report=private/'exam-materials-report.json'
         if inventory_report.exists():
-            inventory=json.loads(inventory_report.read_text())
+            inventory=json.loads(inputs[inventory_report])
             inventory.setdefault('counts',{}).update(term_papers=len(papers),term_indexed_records=sum(p['question_count'] for p in papers),
                                                     term_pdf_reviewed_papers=len(layouts),term_pdf_reviewed_questions=report['reviewed_pdf_questions'])
             updates[inventory_report]=json.dumps(inventory,ensure_ascii=False,indent=2).encode()
-        publish_files(updates,private/'term-publication-journal.json')
+        def validate():
+            for path,expected in inputs.items():
+                current=path.read_bytes() if path.exists() else None
+                if current!=expected:raise ValueError('Term metadata changed during import; retry from current files')
+        publish_files(updates,private/'term-publication-journal.json',validate=validate)
     return report
 
 
