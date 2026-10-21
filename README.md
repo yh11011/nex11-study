@@ -155,6 +155,8 @@ To build and inspect a candidate without changing the deployed catalog or DB:
 .venv/bin/python scripts/rebuild_questions.py --publish /tmp/study-candidate
 ```
 
+A complete updated private review ledger can be supplied with `--reviews /private/path/reviews.json` when building a candidate. It is copied into the isolated candidate and published with the catalog only after validation; the live ledger stays unchanged during review. Source-bound reviewed figures are re-rendered from their pinned regions and must match the ledger's PNG hashes before compilation.
+
 `--publish` rejects a candidate if any sealed artifact, source document, code,
 private review, live catalog or index has changed. Immutable images are installed
 before metadata; existing image names cannot be overwritten with different bytes.

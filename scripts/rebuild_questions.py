@@ -67,7 +67,7 @@ def file_snapshot(root):
     return {str(p.relative_to(root)):digest(p) for p in metadata_paths(root)}
 
 
-def prepare(root, source, stage):
+def prepare(root, source, stage, reviews=None):
     if stage.exists():raise ValueError('Candidate directory already exists')
     if (root/'data/private/term-publication-journal.json').exists():
         raise ValueError('Recover the unfinished publication before rebuilding')
@@ -81,6 +81,8 @@ def prepare(root, source, stage):
         if relative=='data/catalog.json':continue
         target=stage/relative;target.parent.mkdir(parents=True,exist_ok=True)
         shutil.copy2(root/relative,target)
+    if reviews is not None:
+        shutil.copy2(reviews,private/'question-reviews.json')
     # Source PDFs are immutable inputs. No source repository scripts are run.
     for item in json.loads((live/'term.json').read_text()):
         for asset in item['assets']:
@@ -107,6 +109,7 @@ def candidate_env(stage):
 def generated_files(stage):
     data=stage/'data';private=data/'private'
     paths=[data/'catalog.json',private/'term.json',private/'exam-materials-report.json']
+    paths.extend(private/name for name in INPUTS if (private/name).is_file())
     paths.extend(data/name for name in REPORTS if (data/name).is_file())
     paths.extend(private/name for name in PRIVATE_REPORTS if (private/name).is_file())
     for item in json.loads((private/'term.json').read_text()):paths.append(contained(private,item['question_index']))
@@ -222,8 +225,10 @@ def main():
     p.add_argument('--db',type=Path,default=ROOT/'data/study.db')
     p.add_argument('--candidate-only',action='store_true')
     p.add_argument('--output',type=Path)
+    p.add_argument('--reviews',type=Path,help='Use and publish a complete candidate private review ledger')
     p.add_argument('--publish',type=Path,help='Publish a previously validated candidate')
     args=p.parse_args();source=args.source.resolve();db=args.db.resolve()
+    if args.publish and args.reviews:p.error('--reviews is only used when building a new candidate')
     if ROOT==Path('/home/ubuntu/nex11/study') and db!=ROOT/'data/study.db' and not args.candidate_only:
         p.error('Production publication must update its configured live database')
     lock=ROOT/'data/private/rebuild.lock';lock.parent.mkdir(parents=True,exist_ok=True)
@@ -233,7 +238,7 @@ def main():
         else:
             stage=(args.output or ROOT/'data/private/rebuild-candidates'/datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')).resolve()
             if stage==ROOT or ROOT.is_relative_to(stage):p.error('Candidate must be a separate directory')
-            prepare(ROOT,source,stage)
+            prepare(ROOT,source,stage,args.reviews.resolve() if args.reviews else None)
             env=candidate_env(stage)
             with (stage/'build.log').open('w') as log:
                 subprocess.run(['bash','scripts/build_question_candidate.sh',str(source),sys.executable],cwd=stage,env=env,stdout=log,stderr=subprocess.STDOUT,check=True)

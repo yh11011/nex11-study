@@ -355,3 +355,32 @@ test('source-bound physics diagram is readable before submission without reveali
  expect((await page.request.get(`/study/api/media/${q.id}/answer/0`,{headers})).status()).toBe(403);
  await page.screenshot({path:'test-results/restored-physics-diagram.png',fullPage:true});
 });
+
+test('reviewed earth paper binds the correct satellite passage and grades against the source key',async({page})=>{
+ await login(page,'earth-review-student');
+ const token=await page.evaluate(()=>localStorage.getItem('study_token'));
+ const headers={Authorization:`Bearer ${token}`};
+ const created=await page.request.post('/study/api/sessions',{headers,data:{subject:'地科',year:114,semester:1,exam:3,concept:'衛星雲圖判讀',count:10}});
+ expect(created.ok()).toBe(true);
+ const {id}=await created.json();
+ const session=await (await page.request.get('/study/api/sessions/'+id,{headers})).json();
+ expect(session.questions).toHaveLength(6);
+ const index=session.questions.findIndex((q:any)=>q.source_id==='earth-science-11413-單選題-50');
+ expect(index).toBeGreaterThanOrEqual(0);
+ await page.goto('/study/#session/'+id);
+ await page.getByRole('button',{name:`前往第 ${index+1} 題`,exact:true}).click();
+ await expect(page.getByLabel('內容校對狀態')).toHaveText('題幹與答案已校對');
+ await expect(page.locator('.passage-body')).toContainText('承接第49題');
+ await expect(page.locator('.passage-body')).not.toContainText('百葉箱');
+ const image=page.locator('.question-images img');
+ await expect(image).toHaveCount(1);
+ await expect.poll(()=>image.evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBeGreaterThan(0);
+ await expect(page.locator('.result-answer')).toHaveCount(0);
+ await page.locator('.options .option').nth(2).click();
+ await page.screenshot({path:'test-results/reviewed-earth-satellite.png',fullPage:true});
+ await handInAndReview(page);
+ const attempts=await (await page.request.get('/study/api/sessions/'+id,{headers})).json();
+ const result=attempts.attempts.find((a:any)=>a.question_id===session.questions[index].id);
+ expect(result.result).toBe('correct');
+ expect(result.method).toBe('auto');
+});

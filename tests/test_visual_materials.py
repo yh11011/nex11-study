@@ -54,3 +54,27 @@ def test_listening_instructions_stay_preserved_but_cannot_be_published(tmp_path)
     assert result['questions'][0]['body']==q['body']
     assert report['missing_audio']==[q['source_id']]
     assert any('聽力' in finding for finding in audit_question(q))
+
+
+def test_reviewed_figures_reproduce_in_fresh_rebuild_without_changing_fingerprint(tmp_path,monkeypatch):
+    from scripts.apply_question_reviews import materialize_review_assets
+    from scripts.question_quality import fingerprint
+    root,pdf=source(tmp_path);rendered=tmp_path/'initial'
+    result,_=repair({'questions':[question(pdf)]},root,rendered)
+    checked=result['questions'][0];before=copy.deepcopy(checked);bound=fingerprint(checked)
+    fresh=tmp_path/'fresh';monkeypatch.setenv('STUDY_RENDERED',str(fresh))
+    materialize_review_assets({checked['source_id']:{'question':checked}},root,fresh)
+    assert checked==before and fingerprint(checked)==bound
+    assert not visual_problem(checked)
+    assert (fresh/checked['images'][0]).read_bytes()==(rendered/checked['images'][0]).read_bytes()
+
+
+@pytest.mark.parametrize('mode',['source','crop','png_hash'])
+def test_materializing_reviewed_assets_rejects_stale_or_changed_proof(tmp_path,mode):
+    from scripts.apply_question_reviews import materialize_review_assets
+    root,pdf=source(tmp_path)
+    result,_=repair({'questions':[question(pdf)]},root,tmp_path/'initial');checked=result['questions'][0]
+    if mode=='source':checked['source_sha256']='f'*64
+    elif mode=='crop':checked['visual_materials'][0]['regions'][0][2]+=10
+    else:checked['visual_materials'][0]['sha256']='e'*64
+    with pytest.raises(ValueError):materialize_review_assets({checked['source_id']:{'question':checked}},root,tmp_path/'fresh')

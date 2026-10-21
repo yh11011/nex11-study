@@ -159,7 +159,15 @@ export function parseQuestion(q: QuestionData): ParsedQuestion {
   const isChoice = interactionKind === "single" || interactionKind === "multiple";
   const rawOptions = (q.options || []).map((o) => String(o).trim());
 
-  const { passage, remainingBody } = extractPassage(q.body);
+  const explicitPassage = typeof q.passage_text === "string"
+    ? q.passage_text.replace(/\r\n/g, "\n").trim() || null
+    : null;
+  const extracted = extractPassage(q.body, q.number);
+  const normalizedBody = q.body.replace(/\r\n/g, "\n").trimStart();
+  const passage = explicitPassage || extracted.passage;
+  const remainingBody = explicitPassage && normalizedBody.startsWith(explicitPassage)
+    ? normalizedBody.slice(explicitPassage.length).trimStart()
+    : extracted.remainingBody;
   let cleanedBody = normalizeUnderlinesAndQuotes(remainingBody);
 
   if (!isChoice || rawOptions.length === 0) {
@@ -201,10 +209,14 @@ export function parseQuestion(q: QuestionData): ParsedQuestion {
       }
     }
 
-    const { passage: pPassage, remainingBody: pBody } = extractPassage(q.stem || q.body, q.number);
+    let sourceStem = (q.stem || remainingBody).replace(/\r\n/g, "\n").trimStart();
+    if (explicitPassage && sourceStem.startsWith(explicitPassage)) {
+      sourceStem = sourceStem.slice(explicitPassage.length).trimStart();
+    }
+    const { passage: pPassage, remainingBody: pBody } = extractPassage(sourceStem, q.number);
     const cleanStem = normalizeUnderlinesAndQuotes(pBody || q.stem || cleanedBody);
     return {
-      passage: pPassage || passage,
+      passage: explicitPassage || pPassage || passage,
       stem: cleanStem,
       options: parsedOptions,
       interactionKind,

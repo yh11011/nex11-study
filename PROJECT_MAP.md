@@ -5,14 +5,14 @@
 | 功能 | 第一站 | 需要時再看 | 驗證入口 |
 | --- | --- | --- | --- |
 | 作答、題目、紀錄及登入 API | `app.py` | `tests/test_api.py`、`tests/test_batch_submission.py` | pytest tests/test_api.py tests/test_batch_submission.py |
-| 前端主流程與整組交卷／檢討 | `src/main.tsx` | `src/sessionWork.ts`（跨題答案與同步佇列）、`src/style.css`、`src/MathText.tsx`（公式顯示） | npm run build；tests/browser/batch.spec.ts、tests/browser/math.spec.ts |
+| 前端主流程與整組交卷／檢討 | `src/main.tsx` | `src/presentation.ts`（題組、題幹與選項呈現）、 `src/sessionWork.ts`（跨題答案與同步佇列）、`src/style.css`、`src/MathText.tsx`（公式顯示） | npm run build；tests/browser/batch.spec.ts、tests/browser/math.spec.ts |
 | 完整段考／學測原卷、逐題索引與進度 | `library.py` | `src/Library.tsx`、`src/libraryDraft.ts`（帳號隔離的原卷進度草稿）、`src/PaperReader.tsx`、`scripts/build_exam_materials.py`、私人清冊 `data/private/` | tests/test_library.py、tests/test_exam_materials.py；tests/browser/papers.spec.ts |
 | 筆記 | `notes.py` | `notes_vault.py`、`src/Notes.tsx`、`src/notes.css`、`tests/test_notes.py` | tests/test_notes.py；tests/browser/notes.spec.ts |
 | CTF 主線、提示、補強與本機 sandbox | `ctf_path.py`、`ctf_learning.py` | `ctf_education.py`（自有教材）、`ctf_readiness.py`、`ctf_runtime.py`、`sandbox/run_verified.py`、`library.py`、`src/CtfLearningPath.tsx`；規格見 `docs/CTF_LEARNING_PATH.md` | tests/test_ctf_learning.py、tests/test_ctf_path_acceptance.py；tests/browser/ctf-path.spec.ts；scripts/audit_ctf_path.py |
 | CTF 分類題庫與原題匯入 | `ctf_series.py` | `src/CtfSeries.tsx`、`scripts/import_ctf.py`、`scripts/prepare_ctf_path.py`（保留原題的主線 overlay）、`tests/test_ctf_series.py` | tests/test_ctf_series.py |
 | 題庫匯入及重建 | `scripts/build_bank.py` | `scripts/rebuild_questions.sh`、`scripts/rebuild_questions.py`（隔離候選與驗證發布）、`scripts/build_question_candidate.sh`（僅候選內執行）、`scripts/catalog_store.py`（保留歷史的交易匯入）、`scripts/file_publication.py`（檔案發布與中斷恢復）、`scripts/import_pdf_questions.py`（經核對 PDF 題號、待校對匯入與完整性閘門）、`tests/test_question_import_safety.py`、`tests/test_pdf_question_import.py` | 題目結構與匯入安全測試 |
 | 學測擷取及完整原卷資料驗證 | `scripts/extract_all_gsat.py` | `scripts/audit_exam_materials.py`、`scripts/build_exam_materials.py`、`tests/test_exam_materials.py` | 私人候選資料的雜湊、頁數、題號與權限檢查 |
-| 題目校對及改編匯入 | `scripts/apply_question_reviews.py` | `scripts/question_quality.py`（內容指紋）、`scripts/repair_question_materials.py`、`scripts/visual_materials.py`（原卷附圖恢復與雜湊閘門）、`scripts/apply_answer_evidence.py`（只修來源可核對的答案）、`scripts/audit_question_db.py`、私人校對紀錄 `data/private/` | tests/test_question_quality.py；tests/test_authored_answers.py |
+| 題目校對及改編匯入 | `scripts/apply_question_reviews.py`（從來源範圍重現已核對附圖） | `scripts/question_quality.py`（內容指紋）、`scripts/repair_question_materials.py`、`scripts/visual_materials.py`（原卷附圖恢復與雜湊閘門）、`scripts/apply_answer_evidence.py`（只修來源可核對的答案）、`scripts/audit_question_db.py`、私人校對紀錄 `data/private/` | tests/test_question_quality.py；tests/test_authored_answers.py |
 | MCP 全資料讀取、筆記管理及對話摘要 | `study_mcp.py` | `notes_mcp.py`、`src/Mcp.tsx`、`MCP.md`、共用 Auth OAuth | tests/test_mcp.py；tests/browser |
 | 部署及反向代理 | `deploy/study.service` | `deploy/nginx-location.conf`、`README.md` | /study/api/health |
 
@@ -28,6 +28,7 @@
 
 每輪修改後核對並新增一筆，最多 20 筆，最新在前；純討論與唯讀查詢不新增。
 
+- 2026-10-21：核對 11413 地科原卷，修復 49 題的答案殘字、題組、跨頁選項與附圖，原卷缺文題保留待補件，前端優先呈現明確綁定的題組文字；私人校對清冊可隨候選發布，重建重現附圖並核對圖片雜湊。
 - 2026-10-21：完整重建改為隔離候選與雜湊封存，發布保留恢復紀錄至資料庫交易驗證完成；新增並行發布防護，使用者資料及歷史題目版本不替換。
 - 2026-10-21：作答介面與公開題目欄位新增內容綁定的校對狀態；確認第二批正式附圖、權限與歷史資料保留，現有功能路徑不變。
 - 2026-10-21：恢復 36 題來源附圖並綁定原卷／圖片雜湊，6 筆缺題目及音檔的聽力說明保留待補件；PDF 補匯加入整批發布與中斷恢復，同步原卷索引報告。尚有 396 題圖表候選、校對、完整重建與素材缺件待處理。

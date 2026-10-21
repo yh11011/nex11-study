@@ -126,3 +126,14 @@ def test_raw_pipeline_refuses_live_working_copy(tmp_path):
     assert result.returncode==2
     assert 'isolated candidate' in result.stderr
     assert not (tmp_path/'data').exists()
+
+
+def test_candidate_review_override_is_private_until_validated_publication(prepared,tmp_path):
+    root,source,stage,db,old=prepared
+    ledger=tmp_path/'candidate-reviews.json';ledger.write_text('{"complete_private_ledger":true}')
+    fresh=tmp_path/'fresh-candidate'
+    before=rebuild.file_snapshot(root)
+    rebuild.prepare(root,source,fresh,reviews=ledger)
+    assert (fresh/'data/private/question-reviews.json').read_bytes()==ledger.read_bytes()
+    assert rebuild.file_snapshot(root)==before
+    assert not (root/'data/private/question-reviews.json').exists()

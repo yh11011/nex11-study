@@ -90,3 +90,28 @@ test.describe("Presentation adapter unit tests", () => {
     expect(parsed.stem).toBe("1. 設 a = cos1 ， b = cos 2 ， c = cos3 ， d = sin 4 ， e = sin 5 ，則這五個數的中位數為");
   });
 });
+
+test('explicit bound passage is displayed with a separate structured stem',()=>{
+ const q={kind:'single',number:'50',passage_text:'依圖判讀。\n承接前題：A 區在 a1，B 區在 b2。',
+  body:'依圖判讀。\n承接前題：A 區在 a1，B 區在 b2。\n50. 哪一區較強？\n(A)A 區\n(B)B 區',
+  stem:'哪一區較強？',options:['A','B'],option_a:'A 區',option_b:'B 區'};
+ const parsed=parseQuestion(q);
+ expect(parsed.passage).toBe(q.passage_text);
+ expect(parsed.stem).toBe('哪一區較強？');
+ expect(parsed.options.map(o=>o.text)).toEqual(['A 區','B 區']);
+});
+
+test('explicit passage is removed from fallback body exactly once across CRLF',()=>{
+ const parsed=parseQuestion({kind:'single',number:3,passage_text:'第一行。\n第二行。',
+  body:'第一行。\r\n第二行。\r\n3. 何者符合圖示？\r\n(A)是\r\n(B)否',options:['A','B']});
+ expect(parsed.passage).toBe('第一行。\n第二行。');
+ expect(parsed.stem).toContain('何者符合圖示');
+ expect(parsed.stem).not.toContain('第一行');
+ expect(parsed.options.map(o=>o.text)).toEqual(['是','否']);
+});
+
+test('written questions retain explicit shared context without duplicating it in the prompt',()=>{
+ const parsed=parseQuestion({kind:'written',passage_text:'請依資料作答。',body:'請依資料作答。\n解釋此現象。',options:[]});
+ expect(parsed.passage).toBe('請依資料作答。');
+ expect(parsed.stem).toBe('解釋此現象。');
+});

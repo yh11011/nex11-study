@@ -211,8 +211,8 @@ def test_catalog_complete_and_media_exists(client):
             # than acquiring an invented answer merely to satisfy completeness.
             assert q['status'] != 'ready' and not q['correct']
             assert q.get('grading') in ('record', 'self')
-        assert all((client.app_module.ROOT/'data/rendered'/p).exists() for p in q['images'])
-        assert all((client.app_module.ROOT/'data/rendered'/p).exists() for p in q.get('answer_images',[]))
+        assert all((Path(os.environ.get('STUDY_RENDERED',client.app_module.ROOT/'data/rendered'))/p).exists() for p in q['images'])
+        assert all((Path(os.environ.get('STUDY_RENDERED',client.app_module.ROOT/'data/rendered'))/p).exists() for p in q.get('answer_images',[]))
         if q.get('crop_rects') and isinstance(q.get('answer_page'),int):
             assert all(r[0]<q['answer_page'] for r in q['crop_rects'])
         if q['status']=='ready' and q['kind']!='written':assert set(q['correct'])<=set(q['options'])
@@ -420,3 +420,25 @@ def test_public_review_status_tracks_content_without_leaking_answers(client):
     assert not {'answer', 'correct', 'quality_review', 'fingerprint'} & result.keys()
     q['answer'] = '5'
     assert exposed(q)['review_status'] == 'pending'
+
+
+def test_reviewed_earth_paper_has_bound_context_figures_and_source_key(client):
+    import re
+    rows=client.get('/study/api/questions?subject=地科&year=114&semester=1&exam=3&limit=200',headers=auth()).json()
+    paper={int(q['number']):q for q in rows if q['source_id'].startswith('earth-science-11413-')}
+    assert set(paper)==set(range(1,51))-{5}
+    assert all(q['review_status']=='verified' and q['grading']=='auto' for q in paper.values())
+    for n,q in paper.items():
+        assert not re.search(r'[。！？?]\s*[A-E]\s*$',q['body'])
+        assert not {'answer','correct','quality_review','answer_images'}&q.keys()
+        if n>=25:assert '百葉箱' not in (q.get('passage_text') or '')
+    assert paper[14]['choices'][-1]['text']=='卷層雲。' # options continued on source page 2
+    assert paper[47]['choices'][-1]['text']=='垂直對流旺盛的雲。' # source page 4
+    assert '承接第49題' in paper[50]['passage_text'] and 'a1' in paper[50]['passage_text']
+    assert sum(bool(q['images']) for q in paper.values())==41
+    s=start(client,subject='地科',year=114,semester=1,exam=3,concept='衛星雲圖判讀',count=10)
+    assert len(s['questions'])==6
+    q=next(q for q in s['questions'] if int(q['number'])==50)
+    attempt=submit(client,s,q,['C']).json()
+    assert attempt['method']=='auto' and attempt['result']=='correct'
+    assert attempt['reference'].startswith('原卷標示答案：C')

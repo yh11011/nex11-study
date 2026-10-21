@@ -23,7 +23,7 @@ PYTHON="$2"
 if [[ -f data/private/question-reviews.json ]]; then
   "$PYTHON" -m scripts.apply_question_reviews --catalog data/catalog.json \
     --reviews data/private/question-reviews.json --output data/catalog.reviewed.json \
-    --report data/private/question-review-report.json
+    --report data/private/question-review-report.json --source "$SOURCE" --rendered data/rendered
   mv data/catalog.reviewed.json data/catalog.json
 fi
 if [[ -f data/private/answer-evidence.json ]]; then

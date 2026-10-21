@@ -14,6 +14,27 @@ from scripts.audit_question_db import audit_question
 from scripts.question_quality import fingerprint
 
 
+def materialize_review_assets(reviews, source, rendered):
+    """Reproduce reviewed figures from immutable source regions before import.
+
+    The private ledger pins the expected PNG hashes. Re-rendering must reproduce
+    those exact proofs; it cannot silently certify a changed crop or source.
+    """
+    from scripts.repair_question_materials import restore_crops
+    for sid, record in reviews.items():
+        q = record['question']
+        if not q.get('images'):
+            continue
+        proof = q.get('visual_materials') or []
+        if len(proof) != len(q['images']) or any(len(p.get('regions', [])) != 1 for p in proof):
+            raise ValueError(f'{sid}: reviewed figures require one pinned source region per image')
+        candidate = copy.deepcopy(q)
+        candidate['crop_rects'] = [p['regions'][0] for p in proof]
+        restore_crops(candidate, source, rendered)
+        if candidate['images'] != q['images'] or candidate['visual_materials'] != proof:
+            raise ValueError(f'{sid}: source figure no longer matches reviewed evidence')
+
+
 def compile_reviews(catalog, reviews, require_reviewed=False):
     result = copy.deepcopy(catalog)
     questions, ledger = [], []
@@ -79,11 +100,19 @@ def main():
     for flag in ('catalog', 'reviews', 'output', 'report'):
         p.add_argument('--' + flag, type=Path, required=True)
     p.add_argument('--require-reviewed', action='store_true')
+    p.add_argument('--source', type=Path, help='Reproduce source-bound reviewed figures')
+    p.add_argument('--rendered', type=Path)
     args = p.parse_args()
     if args.output.resolve() == args.catalog.resolve():
         p.error('Output must differ from the immutable input snapshot')
-    result, report = compile_reviews(json.loads(args.catalog.read_text()),
-                                    json.loads(args.reviews.read_text()), args.require_reviewed)
+    reviews = json.loads(args.reviews.read_text())
+    if bool(args.source) != bool(args.rendered):
+        p.error('--source and --rendered must be supplied together')
+    if args.source:
+        import os
+        os.environ['STUDY_RENDERED'] = str(args.rendered)
+        materialize_review_assets(reviews, args.source, args.rendered)
+    result, report = compile_reviews(json.loads(args.catalog.read_text()), reviews, args.require_reviewed)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2))
     args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2))
     print(json.dumps(report['counts']))
