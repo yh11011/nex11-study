@@ -17,7 +17,7 @@ def fingerprint(question):
                                      separators=(',', ':')).encode()).hexdigest()
 
 
-def quality_problem(question, required=False):
+def quality_problem(question, required=False, rendered=None):
     review = question.get('quality_review')
     if not review:
         return '尚未完成題幹與答案校對' if required else ''
@@ -29,7 +29,7 @@ def quality_problem(question, required=False):
         return '校對題目仍依賴答案圖片'
     if question.get('images'):
         from scripts.visual_materials import visual_problem
-        problem=visual_problem(question)
+        problem=visual_problem(question, rendered)
         if problem:return problem
     if question.get('content_origin') not in ('original', 'adapted', 'authored'):
         return '缺少題目來源類型'

@@ -158,3 +158,16 @@ test('failed paper save preserves local draft and search matches question text',
  await expect.poll(()=>page.locator('.subject-card').count()).toBeGreaterThan(0);
  await expect(page.locator('.subject-card').filter({hasText:'物理'}).first()).toBeVisible();
 });
+
+test('term reader labels missing source answers explicitly',async({page})=>{
+ await login(page);
+ await page.goto('/study/#term');
+ await page.getByLabel('搜尋題目或年度').fill('112 學年度高二國寫');
+ await page.locator('.subject-card').first().click();
+ await expect(page.getByRole('region',{name:'完整原卷閱讀'})).toBeVisible();
+ await expect(page.getByLabel('閱讀附件').locator('option').first()).toHaveText('完整原卷（來源未附答案）');
+ await expect(page.getByText('來源未附答案或評分原則，仍待補件',{exact:true})).toBeVisible();
+ await expect(page.locator('.paper-sheet img')).toBeVisible();
+ await expect.poll(()=>page.locator('.paper-sheet img').evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBeGreaterThan(0);
+ await page.screenshot({path:'test-results/term-source-answer-missing.png',fullPage:true});
+});

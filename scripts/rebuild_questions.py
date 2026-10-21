@@ -25,11 +25,11 @@ from scripts.catalog_store import import_catalog_into
 from scripts.file_publication import publish_files, recover_publication
 
 INPUTS = ('term.json', 'term-pdf-layouts.json', 'question-reviews.json',
-          'answer-evidence.json', 'exam-materials-report.json')
+          'answer-evidence.json', 'exam-materials-report.json', 'exam-paper-evidence.json', 'gsat.json')
 REPORTS = ('import-report.json', 'IMPORT_REPORT.md', 'ALL_SUBJECTS_REPORT.md',
            'questions_structured.json', 'QUESTION_DB_AUDIT.json', 'QUESTION_DB_AUDIT.md')
 PRIVATE_REPORTS = ('term-import-coverage.json', 'question-review-report.json',
-                   'question-materials-report.json')
+                   'question-materials-report.json', 'material-inventory.json')
 
 
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -67,7 +67,7 @@ def file_snapshot(root):
     return {str(p.relative_to(root)):digest(p) for p in metadata_paths(root)}
 
 
-def prepare(root, source, stage, reviews=None):
+def prepare(root, source, stage, reviews=None, paper_evidence=None):
     if stage.exists():raise ValueError('Candidate directory already exists')
     if (root/'data/private/term-publication-journal.json').exists():
         raise ValueError('Recover the unfinished publication before rebuilding')
@@ -83,6 +83,8 @@ def prepare(root, source, stage, reviews=None):
         shutil.copy2(root/relative,target)
     if reviews is not None:
         shutil.copy2(reviews,private/'question-reviews.json')
+    if paper_evidence is not None:
+        shutil.copy2(paper_evidence,private/'exam-paper-evidence.json')
     # Source PDFs are immutable inputs. No source repository scripts are run.
     for item in json.loads((live/'term.json').read_text()):
         for asset in item['assets']:
@@ -126,6 +128,11 @@ def seal(root,source,stage):
     if not report['passed'] or not report['active_questions']:raise ValueError('Candidate audit failed')
     coverage=json.loads((stage/'data/private/term-import-coverage.json').read_text())
     if not coverage['passed']:raise ValueError('Candidate coverage failed')
+    from scripts.material_inventory import validate_inventory
+    validate_inventory(json.loads((stage/'data/catalog.json').read_text()),
+                       json.loads((stage/'data/private/term.json').read_text()),
+                       json.loads((stage/'data/private/material-inventory.json').read_text()),
+                       stage/'data/rendered',report)
     with sqlite3.connect(stage/'data/study.db') as c:
         ready={r[0] for r in c.execute("select source_id from question_versions where active=1 and status='ready'")}
     live=json.loads((root/'data/catalog.json').read_text())
@@ -236,9 +243,10 @@ def main():
     p.add_argument('--candidate-only',action='store_true')
     p.add_argument('--output',type=Path)
     p.add_argument('--reviews',type=Path,help='Use and publish a complete candidate private review ledger')
+    p.add_argument('--paper-evidence',type=Path,help='Use and publish source-bound paper answer evidence')
     p.add_argument('--publish',type=Path,help='Publish a previously validated candidate')
     args=p.parse_args();source=args.source.resolve();db=args.db.resolve()
-    if args.publish and args.reviews:p.error('--reviews is only used when building a new candidate')
+    if args.publish and (args.reviews or args.paper_evidence):p.error('Evidence overrides are only used when building a new candidate')
     if ROOT==Path('/home/ubuntu/nex11/study') and db!=ROOT/'data/study.db' and not args.candidate_only:
         p.error('Production publication must update its configured live database')
     lock=ROOT/'data/private/rebuild.lock';lock.parent.mkdir(parents=True,exist_ok=True)
@@ -248,7 +256,8 @@ def main():
         else:
             stage=(args.output or ROOT/'data/private/rebuild-candidates'/datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')).resolve()
             if stage==ROOT or ROOT.is_relative_to(stage):p.error('Candidate must be a separate directory')
-            prepare(ROOT,source,stage,args.reviews.resolve() if args.reviews else None)
+            prepare(ROOT,source,stage,args.reviews.resolve() if args.reviews else None,
+                    args.paper_evidence.resolve() if args.paper_evidence else None)
             env=candidate_env(stage)
             with (stage/'build.log').open('w') as log:
                 subprocess.run(['bash','scripts/build_question_candidate.sh',str(source),sys.executable],cwd=stage,env=env,stdout=log,stderr=subprocess.STDOUT,check=True)

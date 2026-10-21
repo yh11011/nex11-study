@@ -8,14 +8,14 @@ import copy
 import hashlib
 import json
 import re
+import sys
 from pathlib import Path
 
 import fitz
 
-try:
-    from scripts.extract_question_text import contains_answer_material
-except ModuleNotFoundError:
-    from extract_question_text import contains_answer_material
+ROOT=Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:sys.path.insert(0,str(ROOT))
+from scripts.extract_question_text import contains_answer_material
 
 FIGURE_CUES=re.compile(r'右圖|下圖|如圖|附圖|右表|下表')
 
@@ -69,17 +69,23 @@ def restore_crops(question, source, rendered):
 
 
 def repair(catalog,source,rendered):
-    result=copy.deepcopy(catalog);restored=[];missing_audio=[];pending_figures=[]
+    result=copy.deepcopy(catalog);restored=[];missing_audio=[];newly_quarantined=[];pending_figures=[];verified_figures=[]
     for q in result['questions']:
-        if q.get('status')!='ready':continue
         if '聽力' in q['source_id'] and not q.get('audio_materials'):
-            q.update(status='disputed',issue='聽力來源缺少完整題目／音檔，保留原卷索引待補件')
+            if q.get('status')=='ready':
+                q.update(status='disputed',issue='聽力來源缺少完整題目／音檔，保留原卷索引待補件')
+                newly_quarantined.append(q['source_id'])
             missing_audio.append(q['source_id']);continue
+        if q.get('status')!='ready':continue
         if FIGURE_CUES.search(q.get('body','')):
             if q.get('crop_rects'):
                 restore_crops(q,source,rendered);restored.append(q['source_id'])
             elif not q.get('images'):pending_figures.append(q['source_id'])
+        if q.get('images'):
+            from scripts.visual_materials import visual_problem
+            if not visual_problem(q,rendered):verified_figures.append(q['source_id'])
     return result,{'restored_figures':restored,'missing_audio':missing_audio,'pending_figure_review':pending_figures,
+                   'newly_quarantined_audio':newly_quarantined,'ready_with_verified_figures':verified_figures,
                    'content_review_complete':False}
 
 

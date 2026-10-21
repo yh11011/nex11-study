@@ -62,6 +62,10 @@ def install(app,db,user,root):
         out={k:v for k,v in item.items() if k not in ['flag_hashes','solution','source_path','assets','owner_user_id','question_index','hints','learning_card','service_fixture_sha256']}
         out['assets']=[{'index':n,'name':a['name'],'size':a.get('size'),'pages':a.get('pages'),'visibility':a['visibility']} for n,a in enumerate(item['assets']) if asset_allowed(item,a,uid)]
         out['can_grade']=bool(item.get('flag_hashes'))
+        if item['track']=='term':
+            from scripts.material_inventory import paper_flags,paper_asset_name
+            out['material_flags']=paper_flags(item)
+            for asset in out['assets']:asset['name']=paper_asset_name(asset['name'],item.get('answer_status'))
         if item['track'] in ('term','gsat'):out['can_read_answers']=uid==item.get('owner_user_id')
         if uid:
             with db() as c:

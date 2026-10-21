@@ -220,8 +220,10 @@ class Vault:
             cached = None
         with INDEX_STATE_LOCK:
             state = INDEX_STATE.setdefault(key, {'running': False, 'warning': ''})
+            indexing = state['running']
             if not state['running'] and (refresh or not cached or time.time() - cached['checked'] >= 15):
                 state['running'] = True
+                indexing = True  # This response still uses the pre-update cache.
                 state['warning'] = ''
                 def update():
                     try:
@@ -235,7 +237,7 @@ class Vault:
                         state['running'] = False
                 threading.Thread(target=update, daemon=True).start()
             result = cached or {'repo': self.cfg['repo'], 'branch': self.cfg['branch'], 'head': '', 'records': [], 'checked': 0}
-            return {**result, 'indexing': state['running'], 'stale': bool(state['warning']), 'warning': state['warning'] or result.get('warning', '')}
+            return {**result, 'indexing': indexing, 'stale': bool(state['warning']), 'warning': state['warning'] or result.get('warning', '')}
 
     def git(self, *args, input=None, binary=False):
         command = ['/usr/bin/git', '-c', 'credential.helper=!/usr/bin/gh auth git-credential',

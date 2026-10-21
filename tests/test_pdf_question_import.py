@@ -83,7 +83,9 @@ def test_cli_stages_complete_catalog_and_replaces_page_only_navigation(tmp_path)
     import json
     from scripts.import_pdf_questions import run
     paper, layout = fixture(tmp_path)
-    paper.update(question_index='exam-index/sample.json', question_count=2)
+    paper.update(question_index='exam-index/sample.json', question_count=2,answer_status='not_supplied')
+    paper['assets'][0].update(name='完整原卷（含來源所附答案）',pages=2)
+    (tmp_path/'material-inventory.json').write_text('{}')
     (tmp_path/'exam-index').mkdir()
     (tmp_path/'exam-index/sample.json').write_text(json.dumps([{'id':'page-1'},{'id':'answer-page'}]))
     (tmp_path/'term.json').write_text(json.dumps([paper]))
@@ -98,6 +100,11 @@ def test_cli_stages_complete_catalog_and_replaces_page_only_navigation(tmp_path)
     assert index[0]['content_status'] == 'source_reference'
     assert json.loads((tmp_path/'term.json').read_text())[0]['question_count'] == 1
     assert json.loads((tmp_path/'exam-materials-report.json').read_text())['counts']['term_indexed_records'] == 1
+    from scripts.material_inventory import validate_inventory
+    papers=json.loads((tmp_path/'term.json').read_text())
+    validate_inventory(json.loads(catalog.read_text()),papers,json.loads((tmp_path/'material-inventory.json').read_text()),tmp_path/'rendered')
+    assert papers[0]['assets'][0]['name']=='完整原卷（來源未附答案）'
+    assert json.loads((tmp_path/'exam-materials-report.json').read_text())['term_missing_source_answers']==['sample.pdf']
     before = catalog.read_bytes()
     run(catalog, tmp_path, tmp_path/'rendered', tmp_path/'report.json')
     assert catalog.read_bytes() == before

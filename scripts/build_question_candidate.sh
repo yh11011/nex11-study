@@ -35,6 +35,11 @@ fi
   --output data/catalog.materials.json --source "$SOURCE" --rendered data/rendered \
   --report data/private/question-materials-report.json
 mv data/catalog.materials.json data/catalog.json
+"$PYTHON" -m scripts.material_inventory --catalog data/catalog.json --private data/private \
+  --rendered data/rendered --output data/private/material-inventory.json --term-output data/private/term.materials.json \
+  --exam-report-output data/private/exam-materials-report.candidate.json
+mv data/private/term.materials.json data/private/term.json
+mv data/private/exam-materials-report.candidate.json data/private/exam-materials-report.json
 "$PYTHON" scripts/import_question_catalog.py --db "$DB" \
   --json data/QUESTION_DB_AUDIT.json --markdown data/QUESTION_DB_AUDIT.md
 

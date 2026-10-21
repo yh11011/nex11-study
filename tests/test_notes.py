@@ -222,3 +222,20 @@ def test_legacy_filename_reads_and_explicit_root_creation(notes_config):
     assert 'A.md' not in c.remote.files
     assert c.put('/study/api/notes/A.md?vault_root=true',headers=auth('1'),json={'content':'# root note'}).status_code==200
     assert c.remote.files['A.md'].endswith('# root note')
+
+
+def test_fast_index_update_keeps_polling_until_response_contains_new_cache(tmp_path,monkeypatch):
+    import notes_vault
+    class ImmediateThread:
+        def __init__(self,target,**kwargs):self.target=target
+        def start(self):self.target()
+    monkeypatch.setattr(notes_vault.threading,'Thread',ImmediateThread)
+    vault=Vault(tmp_path,{'repo':'owner/vault','branch':'main'},lambda *a:None)
+    result={'repo':'owner/vault','branch':'main','head':'new','checked':__import__('time').time(),
+            'records':[{'name':'notes/A.md','content':'#crypto'}]}
+    def update(refresh=False):vault.store(result);return result
+    monkeypatch.setattr(vault,'snapshot',update)
+    first=vault.public_snapshot()
+    assert first['indexing'] and first['records']==[]
+    second=vault.public_snapshot()
+    assert not second['indexing'] and second['records']==result['records']

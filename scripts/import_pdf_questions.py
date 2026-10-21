@@ -141,7 +141,7 @@ def run(catalog_path, private, rendered, report_path, check=False, db_path=None,
     if check and journal.exists():raise ValueError('Unfinished term publication; recovery is required before auditing')
     if not check:recover_publication(journal)
     inputs={path:path.read_bytes() if path.exists() else None for path in
-            (catalog_path,private/'term.json',private/'term-pdf-layouts.json',private/'exam-materials-report.json')}
+            (catalog_path,private/'term.json',private/'term-pdf-layouts.json',private/'exam-materials-report.json',private/'material-inventory.json')}
     catalog = json.loads(inputs[catalog_path])
     papers = json.loads(inputs[private/'term.json'])
     raw_layouts=inputs[private/'term-pdf-layouts.json']
@@ -191,10 +191,15 @@ def run(catalog_path, private, rendered, report_path, check=False, db_path=None,
             index = source_index(records)
             updates[private / paper['question_index']]=json.dumps(index,ensure_ascii=False,indent=2).encode()
             paper['question_count'] = len(index)
+        if inputs[private/'material-inventory.json'] is not None:
+            from scripts.material_inventory import sync_papers,inventory as material_inventory
+            papers=sync_papers(papers,catalog,{})
+            updates[private/'material-inventory.json']=json.dumps(material_inventory(catalog,papers,rendered),ensure_ascii=False,indent=2).encode()
         updates[private/'term.json']=json.dumps(papers,ensure_ascii=False,indent=2).encode()
         inventory_report=private/'exam-materials-report.json'
         if inventory_report.exists():
-            inventory=json.loads(inputs[inventory_report])
+            from scripts.material_inventory import refresh_exam_report
+            inventory=refresh_exam_report(json.loads(inputs[inventory_report]),papers)
             inventory.setdefault('counts',{}).update(term_papers=len(papers),term_indexed_records=sum(p['question_count'] for p in papers),
                                                     term_pdf_reviewed_papers=len(layouts),term_pdf_reviewed_questions=report['reviewed_pdf_questions'])
             updates[inventory_report]=json.dumps(inventory,ensure_ascii=False,indent=2).encode()

@@ -10,6 +10,10 @@ from test_api import client
 from scripts import rebuild_questions as rebuild
 from scripts.catalog_store import import_catalog_into
 from scripts.file_publication import recover_publication
+from scripts.material_inventory import inventory
+
+def refresh_inventory(stage,catalog):
+    (stage/"data/private/material-inventory.json").write_text(json.dumps(inventory(catalog,[],stage/"data/rendered")))
 
 
 @pytest.fixture
@@ -39,6 +43,7 @@ def prepared(client,tmp_path,monkeypatch):
     report=rebuild.audit_db(stage/'data/study.db')
     (stage/'data/QUESTION_DB_AUDIT.json').write_text(json.dumps(report))
     (stage/'data/private/term-import-coverage.json').write_text('{"passed":true}')
+    refresh_inventory(stage,new)
     rebuild.seal(root,source,stage)
     monkeypatch.setattr(rebuild,'stopped_service',lambda root:nullcontext())
     return root,source,stage,db,catalog
@@ -61,13 +66,14 @@ def test_publish_retains_latest_user_work_and_old_versions(prepared):
     assert_user_data(db)
 
 
-@pytest.mark.parametrize('change',['candidate','metadata','source','image'])
+@pytest.mark.parametrize('change',['candidate','metadata','source','image','report'])
 def test_stale_or_tampered_candidate_cannot_publish(prepared,change):
     root,source,stage,db,old=prepared
     original=(root/'data/catalog.json').read_bytes()
     if change=='candidate':(stage/'data/catalog.json').write_text('{}')
     elif change=='metadata':(root/'data/private/term.json').write_text('[ ]')
     elif change=='source':(source/'高二歷屆md版/sample.md').write_text('changed source')
+    elif change=='report':(stage/'data/private/material-inventory.json').write_text('{}')
     else:(root/'data/rendered/immutable.png').write_bytes(b'different historical image')
     with pytest.raises(ValueError):rebuild.publish(root,stage,db)
     assert (root/'data/catalog.json').read_bytes()==original
@@ -150,10 +156,12 @@ def test_ready_original_can_be_replaced_only_by_a_verified_source_bound_adaptati
     candidate={'questions':[original,adaptation]};(stage/'data/catalog.json').write_text(json.dumps(candidate))
     with sqlite3.connect(stage/'data/study.db') as c:import_catalog_into(c,candidate)
     (stage/'data/QUESTION_DB_AUDIT.json').write_text(json.dumps(rebuild.audit_db(stage/'data/study.db')))
+    refresh_inventory(stage,candidate)
     report=rebuild.seal(root,source,stage)
     assert report['reviewed_replacements']=={original['source_id']:adaptation['source_id']}
     adaptation['quality_review']['fingerprint']='stale';candidate['questions'][1]=adaptation
     (stage/'data/catalog.json').write_text(json.dumps(candidate))
     # Even if a stale candidate DB calls the row ready, its proof cannot waive
     # the no-regression gate.
+    refresh_inventory(stage,candidate)
     with pytest.raises(ValueError,match='disabled ready questions'):rebuild.seal(root,source,stage)

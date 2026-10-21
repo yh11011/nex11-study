@@ -89,3 +89,28 @@ def test_owner_only_gsat_hides_menu_and_direct_routes(client,tmp_path):
     assert c.get('/study/api/library?track=gsat',headers=auth('2')).json()==[]
     assert c.get('/study/api/library/restricted-paper',headers=auth('2')).status_code==404
     assert c.get('/study/api/library/restricted-paper/files/0',headers=auth('2')).status_code==404
+
+
+def test_term_answer_labels_follow_evidence_and_remain_owner_only(client,tmp_path):
+    import copy,json
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from library import install
+    private=tmp_path/'data/private';private.mkdir(parents=True)
+    rows=[]
+    for status in ('unconfirmed','not_supplied','source_attached'):
+        rows.append({'id':status,'track':'term','visibility':'owner','owner_user_id':'1',
+                     'answer_status':status,'answer_page_hints':[2],
+                     'assets':[{'name':'完整原卷（含來源所附答案）','visibility':'owner','path':'paper.pdf'}]})
+    before=copy.deepcopy(rows);(private/'term.json').write_text(json.dumps(rows))
+    app=FastAPI();install(app,client.app_module.db,client.app_module.user,tmp_path);c=TestClient(app)
+    result=c.get('/study/api/library?track=term',headers=auth('1')).json()
+    assert result[0]['assets'][0]['name']=='完整原卷（答案範圍待核對）'
+    assert result[0]['material_flags']==['原卷答案範圍尚待核對']
+    assert result[1]['assets'][0]['name']=='完整原卷（來源未附答案）'
+    assert result[1]['material_flags']==['來源未附答案或評分原則，仍待補件']
+    assert result[2]['assets'][0]['name']=='完整原卷（含來源所附答案）'
+    assert result[2]['material_flags']==[]
+    assert c.get('/study/api/library?track=term',headers=auth('2')).json()==[]
+    assert c.get('/study/api/library/not_supplied',headers=auth('2')).status_code==404
+    assert json.loads((private/'term.json').read_text())==before
