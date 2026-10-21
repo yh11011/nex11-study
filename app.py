@@ -675,8 +675,12 @@ def media(qid:str,category:Literal['question','answer'],index:int,uid=Depends(us
         if q['status']!='ready' and not access: raise HTTPException(404,'題目尚未開放')
         images=q['images'] if category=='question' else q.get('answer_images',[])
         if index<0 or index>=len(images): raise HTTPException(404,'找不到圖片')
-        target=(ROOT/'data/rendered'/images[index]).resolve()
-        if not target.is_relative_to((ROOT/'data/rendered').resolve()) or not target.is_file(): raise HTTPException(404,'找不到圖片')
+        rendered=Path(os.environ.get('STUDY_RENDERED',ROOT/'data/rendered')).resolve()
+        if category=='question' and q.get('visual_materials'):
+            from scripts.visual_materials import visual_problem
+            if visual_problem(q,rendered):raise HTTPException(404,'題目附圖需要重新核對')
+        target=(rendered/images[index]).resolve()
+        if not target.is_relative_to(rendered) or not target.is_file(): raise HTTPException(404,'找不到圖片')
         return FileResponse(target)
 
 
@@ -732,6 +736,9 @@ def get_question_feedback(qid: str, uid=Depends(user)):
         return [dict(r) for r in rows]
 
 
+if DB_PATH.resolve()==(ROOT/'data/study.db').resolve():
+    from scripts.file_publication import recover_publication
+    recover_publication(ROOT/'data/private/term-publication-journal.json')
 init_db()
 from library import install as install_library
 library_access = install_library(app, db, user, ROOT)

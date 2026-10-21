@@ -87,6 +87,7 @@ def test_cli_stages_complete_catalog_and_replaces_page_only_navigation(tmp_path)
     (tmp_path/'exam-index').mkdir()
     (tmp_path/'exam-index/sample.json').write_text(json.dumps([{'id':'page-1'},{'id':'answer-page'}]))
     (tmp_path/'term.json').write_text(json.dumps([paper]))
+    (tmp_path/'exam-materials-report.json').write_text(json.dumps({'counts':{'term_indexed_records':999}}))
     (tmp_path/'term-pdf-layouts.json').write_text(json.dumps({'papers':[layout]}))
     catalog = tmp_path/'catalog.json'
     catalog.write_text(json.dumps({'papers':[], 'questions':[]}))
@@ -96,6 +97,7 @@ def test_cli_stages_complete_catalog_and_replaces_page_only_navigation(tmp_path)
     assert len(index) == 1 and index[0]['id'] == 'term-sample-pdf-single-1'
     assert index[0]['content_status'] == 'source_reference'
     assert json.loads((tmp_path/'term.json').read_text())[0]['question_count'] == 1
+    assert json.loads((tmp_path/'exam-materials-report.json').read_text())['counts']['term_indexed_records'] == 1
     before = catalog.read_bytes()
     run(catalog, tmp_path, tmp_path/'rendered', tmp_path/'report.json')
     assert catalog.read_bytes() == before
@@ -109,3 +111,17 @@ def test_coverage_rejects_lost_layouts_and_changed_question_regions(tmp_path):
     q['source_regions'] = [{'page':2, 'rect':[0,0,1,1]}]
     report = coverage_report({'questions':[q]}, [paper], [layout])
     assert not report['passed'] and report['stale_pdf_questions']
+
+
+def test_pdf_import_preflights_all_metadata_targets(tmp_path):
+    import json
+    from scripts.import_pdf_questions import run
+    paper,layout=fixture(tmp_path)
+    paper.update(question_index='absent-directory/index.json',question_count=99)
+    (tmp_path/'term.json').write_text(json.dumps([paper]))
+    (tmp_path/'term-pdf-layouts.json').write_text(json.dumps({'papers':[layout]}))
+    catalog=tmp_path/'catalog.json';catalog.write_text(json.dumps({'papers':[],'questions':[]}))
+    old=catalog.read_bytes();old_term=(tmp_path/'term.json').read_bytes()
+    with pytest.raises(ValueError,match='Invalid publication target'):
+        run(catalog,tmp_path,tmp_path/'rendered',tmp_path/'report.json')
+    assert catalog.read_bytes()==old and (tmp_path/'term.json').read_bytes()==old_term

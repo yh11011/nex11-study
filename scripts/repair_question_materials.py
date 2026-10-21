@@ -1,0 +1,82 @@
+"""Restore reviewed source crops as figures; preserve missing-audio material.
+
+Writes a candidate catalog only. This does not invent answers, change grading,
+certify semantic review, or publish to SQLite. Source PDFs remain immutable.
+"""
+import argparse
+import copy
+import hashlib
+import json
+import re
+from pathlib import Path
+
+import fitz
+
+try:
+    from scripts.extract_question_text import contains_answer_material
+except ModuleNotFoundError:
+    from extract_question_text import contains_answer_material
+
+FIGURE_CUES=re.compile(r'右圖|下圖|如圖|附圖|右表|下表')
+
+
+def restore_crops(question, source, rendered):
+    pdf=source/'高二歷屆md版/原始PDF'/question['source']
+    if hashlib.sha256(pdf.read_bytes()).hexdigest()!=question['source_sha256']:
+        raise ValueError('Figure source hash mismatch: '+question['source_id'])
+    images,proofs=[],[]
+    rendered.mkdir(parents=True,exist_ok=True)
+    with fitz.open(pdf) as doc:
+        for region in question['crop_rects']:
+            pn,*box=region
+            if not isinstance(pn,int) or not 1<=pn<=len(doc):
+                raise ValueError('Invalid source figure page')
+            answer_pages=question.get('answer_page',[])
+            if isinstance(answer_pages,int):answer_pages=[answer_pages]
+            if pn in answer_pages:
+                raise ValueError('Figure crop is on an answer page')
+            page=doc[pn-1];rect=fitz.Rect(box)
+            if rect.is_empty or not page.rect.contains(rect):
+                raise ValueError('Figure crop falls outside the page')
+            if contains_answer_material(page.get_text(clip=rect)):
+                raise ValueError('Figure crop contains answer material')
+            identity=json.dumps([question['source_sha256'],region],sort_keys=True)
+            name='figure-'+hashlib.sha256(identity.encode()).hexdigest()[:24]+'.png'
+            path=rendered/name
+            if not path.exists():page.get_pixmap(matrix=fitz.Matrix(2,2),clip=rect,alpha=False).save(path)
+            images.append(name)
+            proofs.append({'file':name,'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
+                           'source_sha256':question['source_sha256'],'regions':[region],'verification':'source_crop'})
+    question.update(images=images,visual_materials=proofs)
+
+
+def repair(catalog,source,rendered):
+    result=copy.deepcopy(catalog);restored=[];missing_audio=[];pending_figures=[]
+    for q in result['questions']:
+        if q.get('status')!='ready':continue
+        if '聽力' in q['source_id'] and not q.get('audio_materials'):
+            q.update(status='disputed',issue='聽力來源缺少完整題目／音檔，保留原卷索引待補件')
+            missing_audio.append(q['source_id']);continue
+        if FIGURE_CUES.search(q.get('body','')):
+            if q.get('crop_rects'):
+                restore_crops(q,source,rendered);restored.append(q['source_id'])
+            elif not q.get('images'):pending_figures.append(q['source_id'])
+    return result,{'restored_figures':restored,'missing_audio':missing_audio,'pending_figure_review':pending_figures,
+                   'content_review_complete':False}
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--catalog',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--source',type=Path,default=Path('/home/ubuntu/study-source'))
+    p.add_argument('--rendered',type=Path,required=True);p.add_argument('--report',type=Path,required=True)
+    a=p.parse_args()
+    if a.output.resolve()==a.catalog.resolve():p.error('Candidate output must differ from the live catalog')
+    catalog,report=repair(json.loads(a.catalog.read_text()),a.source,a.rendered)
+    a.output.parent.mkdir(parents=True,exist_ok=True)
+    a.output.write_text(json.dumps(catalog,ensure_ascii=False,indent=2))
+    a.report.write_text(json.dumps(report,ensure_ascii=False,indent=2))
+    print(json.dumps({k:len(v) if isinstance(v,list) else v for k,v in report.items()},ensure_ascii=False))
+
+
+if __name__=='__main__':main()

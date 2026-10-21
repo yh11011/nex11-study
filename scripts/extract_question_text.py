@@ -11,8 +11,8 @@ Priority:
 3. a question-sized text segment from the located source PDF page;
 4. otherwise quarantine the item instead of publishing an image-only prompt.
 
-Question-page images are deliberately removed from the published catalog: the
-practice UI is text-only.  Answer/detail pages are never used as a source of
+Unverified question-page images are removed from the published catalog.
+Source-bound supplemental figures survive alongside a textual prompt.  Answer/detail pages are never used as a source of
 question text.
 """
 from __future__ import annotations
@@ -205,7 +205,9 @@ def enrich_question(source_root: Path, question: dict, opened: dict[Path, fitz.D
     question["body"] = body
     # Original-page crops were only a temporary extraction aid.  Published
     # questions must stand alone as text, not as a prompt to inspect an image.
-    question["images"] = []
+    # Verified supplemental figures must survive a text rebuild.
+    if not question.get('visual_materials'):
+        question["images"] = []
     pdf = locate_pdf(source_root, question)
 
     if pdf and question.get("crop_rects"):

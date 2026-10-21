@@ -1,0 +1,56 @@
+import copy
+import hashlib
+
+import fitz
+import pytest
+
+from scripts.repair_question_materials import repair
+from scripts.visual_materials import visual_problem
+from scripts.audit_question_db import audit_question
+from scripts.extract_question_text import enrich_question
+
+
+def source(tmp_path):
+    directory=tmp_path/'source/高二歷屆md版/原始PDF';directory.mkdir(parents=True)
+    doc=fitz.open();p=doc.new_page();p.insert_text((40,70),'1. Which circuit in the diagram is correct?')
+    p.draw_rect(fitz.Rect(100,100,200,180));p=doc.new_page();p.insert_text((40,70),'Reference answer page')
+    path=directory/'paper.pdf';doc.save(path);doc.close()
+    return tmp_path/'source',path
+
+
+def question(path):
+    return {'source_id':'physics-113-1','source':'paper.pdf','source_sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
+            'body':'下圖為電路，請根據附圖計算電流與電壓的關係。','stem':'下圖為電路，請根據附圖計算電流與電壓的關係。',
+            'kind':'written','options':[],'correct':[],'answer':'依原卷核對','status':'ready','grading':'self',
+            'crop_rects':[[1,20,30,300,200]],'answer_page':2,'images':[]}
+
+
+def test_source_bound_figures_survive_text_enrichment_and_detect_tampering(tmp_path,monkeypatch):
+    root,pdf=source(tmp_path);q=question(pdf);rendered=tmp_path/'rendered';monkeypatch.setenv('STUDY_RENDERED',str(rendered))
+    result,report=repair({'questions':[q]},root,rendered);checked=result['questions'][0]
+    assert report['restored_figures']==[q['source_id']] and checked['status']=='ready'
+    assert not visual_problem(checked) and not audit_question(checked)
+    enrich_question(root,checked,{})
+    assert checked['images'] and not visual_problem(checked)
+    image=rendered/checked['images'][0];image.write_bytes(b'changed')
+    assert visual_problem(checked) and audit_question(checked)
+    assert q['images']==[]
+
+
+@pytest.mark.parametrize('mode',['source_changed','answer_page','out_of_bounds'])
+def test_source_crop_fail_closed(tmp_path,mode):
+    root,pdf=source(tmp_path);q=question(pdf)
+    if mode=='source_changed':q['source_sha256']='0'*64
+    if mode=='answer_page':q['crop_rects'][0][0]=2
+    if mode=='out_of_bounds':q['crop_rects'][0][3]=10000
+    with pytest.raises(ValueError):repair({'questions':[q]},root,tmp_path/'rendered')
+
+
+def test_listening_instructions_stay_preserved_but_cannot_be_published(tmp_path):
+    q={'source_id':'english-113-聽力題-01','body':'Part 2. Listen to the question and choose the best response.',
+       'kind':'written','status':'ready','options':[],'correct':[],'answer':'未提供','images':[]}
+    result,report=repair({'questions':[q]},tmp_path,tmp_path/'rendered')
+    assert result['questions'][0]['status']=='disputed'
+    assert result['questions'][0]['body']==q['body']
+    assert report['missing_audio']==[q['source_id']]
+    assert any('聽力' in finding for finding in audit_question(q))

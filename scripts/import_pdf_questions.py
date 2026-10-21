@@ -136,6 +136,10 @@ def coverage_report(catalog, papers, layouts, db_ids=None):
 
 
 def run(catalog_path, private, rendered, report_path, check=False, db_path=None, source=None):
+    from scripts.file_publication import recover_publication
+    journal=private/'term-publication-journal.json'
+    if check and journal.exists():raise ValueError('Unfinished term publication; recovery is required before auditing')
+    if not check:recover_publication(journal)
     catalog = json.loads(catalog_path.read_text())
     papers = json.loads((private / 'term.json').read_text())
     layouts = load_layouts(private)
@@ -172,17 +176,23 @@ def run(catalog_path, private, rendered, report_path, check=False, db_path=None,
     if not report['passed']:
         raise ValueError('Incomplete term import; see '+str(report_path))
     if not check:
-        temp = catalog_path.with_suffix('.tmp')
-        temp.write_text(json.dumps(catalog, ensure_ascii=False, indent=2))
-        temp.replace(catalog_path)
-        # Replace unreliable page/answer-row navigation with reviewed question IDs.
+        from scripts.file_publication import publish_files
+        updates={catalog_path:json.dumps(catalog,ensure_ascii=False,indent=2).encode()}
+        # Prepare and validate the entire index set before changing live files.
         for layout in layouts:
             paper = by_source[layout['source_filename']]
             records = [q for q in catalog['questions'] if q.get('import_method') == 'reviewed_pdf_layout' and q.get('source') == paper['source_filename']]
             index = source_index(records)
-            (private / paper['question_index']).write_text(json.dumps(index, ensure_ascii=False, indent=2))
+            updates[private / paper['question_index']]=json.dumps(index,ensure_ascii=False,indent=2).encode()
             paper['question_count'] = len(index)
-        (private / 'term.json').write_text(json.dumps(papers, ensure_ascii=False, indent=2))
+        updates[private/'term.json']=json.dumps(papers,ensure_ascii=False,indent=2).encode()
+        inventory_report=private/'exam-materials-report.json'
+        if inventory_report.exists():
+            inventory=json.loads(inventory_report.read_text())
+            inventory.setdefault('counts',{}).update(term_papers=len(papers),term_indexed_records=sum(p['question_count'] for p in papers),
+                                                    term_pdf_reviewed_papers=len(layouts),term_pdf_reviewed_questions=report['reviewed_pdf_questions'])
+            updates[inventory_report]=json.dumps(inventory,ensure_ascii=False,indent=2).encode()
+        publish_files(updates,private/'term-publication-journal.json')
     return report
 
 

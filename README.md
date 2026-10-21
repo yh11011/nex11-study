@@ -188,3 +188,9 @@ are deactivated rather than deleted, while new sessions select only active
 `GET /study/api/questions` 保持陣列回應，預設每頁 100 題；支援 `offset` 與 `limit`（1–200），回應標頭 `X-Total-Count` 為篩選後總數，`X-Next-Offset` 為下一頁位置（末頁為空字串）。仍需登入，回應不包含答案。`semester=1` / `semester=2` 可分別查上下學期；建立練習同樣支援 `semester`，省略或填 0 時涵蓋全部學期。
 
 原卷清單 `GET /study/api/library?track=term&q=...` 可查題幹、科目與年度；查詢不包含參考答案，也不搜尋無權讀取的私人試卷。原卷進度尚未保存時，瀏覽器依帳號與原卷保留本機草稿；保存失敗或儲存期間的後續編輯不會被清除。
+
+### 附圖與 PDF 發布恢復
+
+`repair_question_materials.py` 從來源雜湊相符、已核對的 `crop_rects` 恢復題目附圖，記錄 `visual_materials` 的原卷範圍與 PNG SHA256。附圖補充文字題幹，不代表答案已逐題校對；未核對圖片與答案頁不可當作題面。匯入與讀取附圖時均檢查完整性。缺少完整題目／音檔的聽力資料保留待補件，不因結構檢查通過就開放作答。
+
+PDF 補匯以 `file_publication.py` 發布預先準備的 catalog、索引與清冊；錯誤時回復原檔，程序中斷時保留私人 journal，正式服務啟動時先恢復再讀取題庫。`--check` 不會執行恢復；若偵測尚未完成的發布，會明確中止驗證。完整重建流程的候選發布改造仍見修復追蹤。

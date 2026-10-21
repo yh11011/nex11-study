@@ -10,9 +10,9 @@
 | 筆記 | `notes.py` | `notes_vault.py`、`src/Notes.tsx`、`src/notes.css`、`tests/test_notes.py` | tests/test_notes.py；tests/browser/notes.spec.ts |
 | CTF 主線、提示、補強與本機 sandbox | `ctf_path.py`、`ctf_learning.py` | `ctf_education.py`（自有教材）、`ctf_readiness.py`、`ctf_runtime.py`、`sandbox/run_verified.py`、`library.py`、`src/CtfLearningPath.tsx`；規格見 `docs/CTF_LEARNING_PATH.md` | tests/test_ctf_learning.py、tests/test_ctf_path_acceptance.py；tests/browser/ctf-path.spec.ts；scripts/audit_ctf_path.py |
 | CTF 分類題庫與原題匯入 | `ctf_series.py` | `src/CtfSeries.tsx`、`scripts/import_ctf.py`、`scripts/prepare_ctf_path.py`（保留原題的主線 overlay）、`tests/test_ctf_series.py` | tests/test_ctf_series.py |
-| 題庫匯入及重建 | `scripts/build_bank.py` | `scripts/rebuild_questions.sh`、`scripts/import_pdf_questions.py`（經核對 PDF 題號、待校對匯入與完整性閘門）、`tests/test_question_import_safety.py`、`tests/test_pdf_question_import.py` | 題目結構與匯入安全測試 |
+| 題庫匯入及重建 | `scripts/build_bank.py` | `scripts/rebuild_questions.sh`、`scripts/file_publication.py`（檔案發布與中斷恢復）、`scripts/import_pdf_questions.py`（經核對 PDF 題號、待校對匯入與完整性閘門）、`tests/test_question_import_safety.py`、`tests/test_pdf_question_import.py` | 題目結構與匯入安全測試 |
 | 學測擷取及完整原卷資料驗證 | `scripts/extract_all_gsat.py` | `scripts/audit_exam_materials.py`、`scripts/build_exam_materials.py`、`tests/test_exam_materials.py` | 私人候選資料的雜湊、頁數、題號與權限檢查 |
-| 題目校對及改編匯入 | `scripts/apply_question_reviews.py` | `scripts/question_quality.py`（內容指紋）、`scripts/apply_answer_evidence.py`（只修來源可核對的答案）、`scripts/audit_question_db.py`、私人校對紀錄 `data/private/` | tests/test_question_quality.py；tests/test_authored_answers.py |
+| 題目校對及改編匯入 | `scripts/apply_question_reviews.py` | `scripts/question_quality.py`（內容指紋）、`scripts/repair_question_materials.py`、`scripts/visual_materials.py`（原卷附圖恢復與雜湊閘門）、`scripts/apply_answer_evidence.py`（只修來源可核對的答案）、`scripts/audit_question_db.py`、私人校對紀錄 `data/private/` | tests/test_question_quality.py；tests/test_authored_answers.py |
 | MCP 全資料讀取、筆記管理及對話摘要 | `study_mcp.py` | `notes_mcp.py`、`src/Mcp.tsx`、`MCP.md`、共用 Auth OAuth | tests/test_mcp.py；tests/browser |
 | 部署及反向代理 | `deploy/study.service` | `deploy/nginx-location.conf`、`README.md` | /study/api/health |
 
@@ -28,6 +28,7 @@
 
 每輪修改後核對並新增一筆，最多 20 筆，最新在前；純討論與唯讀查詢不新增。
 
+- 2026-10-21：恢復 36 題來源附圖並綁定原卷／圖片雜湊，6 筆缺題目及音檔的聽力說明保留待補件；PDF 補匯加入整批發布與中斷恢復，同步原卷索引報告。尚有 396 題圖表候選、校對、完整重建與素材缺件待處理。
 - 2026-10-21：新增原卷進度本機草稿與未存提醒、上下學期選題、保護權限的題幹全文搜尋；題庫介面延遲載入並拆分 React／公式資源。新增網站修復驗收追蹤，題庫內容與素材仍另行處理。
 - 2026-10-20：補齊 17 份 PDF-only 段考的 326 筆實際題號，總題庫 5,918 筆；155 份原卷與 5,257 份 Markdown 覆蓋檢查通過。新增題目維持待校對，原有 ready 2,403 題不變；重建加入逐題／資料庫完整性閘門，私人 PDF 題號範圍在重建原卷索引時保留。
 - 2026-10-19：擴展高二全學年 6 次段考（上學期 1~3 次、下學期 1~3 次）9 科目 Markdown 題目匯入（PDF-only 漏卷於 2026-10-20 補齊），擴展掃描與題型正規化管線，新增地理科目支援與段考篩選，題庫有效題目擴展至 5,592 題（2,403 題 ready，0 結構錯誤）。

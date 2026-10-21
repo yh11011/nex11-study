@@ -11,6 +11,8 @@ FIELDS = ('source_id', 'original_source_id', 'source_sha256', 'subject', 'year',
 
 def fingerprint(question):
     content = {key: question.get(key) for key in FIELDS}
+    if question.get('visual_materials'):
+        content['visual_materials']=question['visual_materials']
     return hashlib.sha256(json.dumps(content, ensure_ascii=False, sort_keys=True,
                                      separators=(',', ':')).encode()).hexdigest()
 
@@ -23,8 +25,12 @@ def quality_problem(question, required=False):
         return '尚未完成題幹與答案校對'
     if review.get('fingerprint') != fingerprint(question):
         return '校對後內容已變更，需重新核對'
-    if question.get('images') or question.get('answer_images'):
-        return '校對題目仍依賴圖片'
+    if question.get('answer_images'):
+        return '校對題目仍依賴答案圖片'
+    if question.get('images'):
+        from scripts.visual_materials import visual_problem
+        problem=visual_problem(question)
+        if problem:return problem
     if question.get('content_origin') not in ('original', 'adapted', 'authored'):
         return '缺少題目來源類型'
     return ''

@@ -47,6 +47,15 @@ def option_labels(body: str) -> set[str]:
 
 def audit_question(q: dict) -> list[str]:
     problems: list[str] = []
+    try:
+        from scripts.visual_materials import visual_problem
+    except ModuleNotFoundError:
+        from visual_materials import visual_problem
+    if q.get('visual_materials') or (q.get('images') and q.get('status')=='ready'):
+        finding=visual_problem(q)
+        if finding:problems.append(finding)
+    if '聽力' in q.get('source_id','') and not q.get('audio_materials'):
+        problems.append('聽力題缺少已核對的完整題目／音檔')
     body = str(q.get("body", "")).strip()
     dense = compact(body)
     kind = q.get("kind")

@@ -332,3 +332,25 @@ test('question feedback: open modal during practice, submit feedback, see confir
   // Ensure question panel is still functional and answering can continue
   await expect(page.locator('.question-panel')).toBeVisible();
 });
+
+test('source-bound physics diagram is readable before submission without revealing answers',async({page})=>{
+ await login(page,'diagram-student');
+ const token=await page.evaluate(()=>localStorage.getItem('study_token'));
+ const headers={Authorization:`Bearer ${token}`};
+ const created=await page.request.post('/study/api/sessions',{headers,data:{subject:'物理',year:112,semester:1,exam:1,count:20}});
+ expect(created.ok()).toBe(true);
+ const {id}=await created.json();
+ const session=await (await page.request.get('/study/api/sessions/'+id,{headers})).json();
+ const index=session.questions.findIndex((q:any)=>q.source_id==='physics-112-6');
+ expect(index).toBeGreaterThanOrEqual(0);
+ await page.goto('/study/#session/'+id);
+ await page.getByRole('button',{name:`前往第 ${index+1} 題`,exact:true}).click();
+ const image=page.locator('.question-images img').first();
+ await expect(image).toBeVisible();
+ await expect.poll(()=>image.evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBeGreaterThan(0);
+ await expect(page.locator('.result-answer')).toHaveCount(0);
+ const q=session.questions[index];
+ expect((await page.request.get(`/study/api/media/${q.id}/question/0`)).status()).toBe(401);
+ expect((await page.request.get(`/study/api/media/${q.id}/answer/0`,{headers})).status()).toBe(403);
+ await page.screenshot({path:'test-results/restored-physics-diagram.png',fullPage:true});
+});

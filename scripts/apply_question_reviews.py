@@ -51,8 +51,12 @@ def compile_reviews(catalog, reviews, require_reviewed=False):
             questions.append(retired)
         elif q['source_id'] != sid:
             raise ValueError(f'{sid}: unexpected source ID change')
-        if q.get('images') or q.get('answer_images'):
-            raise ValueError(f'{sid}: images are not permitted')
+        if q.get('answer_images'):
+            raise ValueError(f'{sid}: answer images are not permitted')
+        if q.get('images'):
+            from scripts.visual_materials import visual_problem
+            finding=visual_problem(q)
+            if finding:raise ValueError(f'{sid}: {finding}')
         problems = audit_question(q)
         if problems:
             raise ValueError(f'{sid}: {problems}')
