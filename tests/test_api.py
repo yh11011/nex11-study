@@ -403,3 +403,20 @@ def test_question_list_is_bounded_and_can_be_paged_without_answers(client):
     assert not any({'answer','correct','answer_images'} & q.keys() for q in first.json()+second.json())
     assert client.get('/study/api/questions?limit=201',headers=auth()).status_code==422
     assert client.get('/study/api/questions?offset=-1',headers=auth()).status_code==422
+
+
+def test_public_review_status_tracks_content_without_leaking_answers(client):
+    from scripts.question_quality import fingerprint
+    module = client.app_module
+    q = {'source_id': 'review-state', 'subject': '數學 A', 'body': '2 + 2 = ?', 'stem': '2 + 2 = ?',
+         'kind': 'single', 'options': ['A', 'B'], 'correct': ['A'],
+         'answer': '4', 'content_origin': 'original', 'images': [], 'answer_images': []}
+    def exposed(value):
+        return module.public(module.unpack({'id': 'test', 'version': 'v1', 'content': json.dumps(value)}))
+    assert exposed(q)['review_status'] == 'pending'
+    q['quality_review'] = {'status': 'verified', 'fingerprint': fingerprint(q)}
+    result = exposed(q)
+    assert result['review_status'] == 'verified'
+    assert not {'answer', 'correct', 'quality_review', 'fingerprint'} & result.keys()
+    q['answer'] = '5'
+    assert exposed(q)['review_status'] == 'pending'

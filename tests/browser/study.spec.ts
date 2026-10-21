@@ -30,6 +30,7 @@ test("desktop: login, drafts, automatic grading, history and concept navigation"
   await page.getByRole("button", { name: "開始練習", exact: true }).click();
   await expect(page.locator(".question-panel")).toBeVisible();
   await expect(page.locator(".question-instruction")).toBeVisible();
+  await expect(page.getByLabel("內容校對狀態")).toHaveText(/題幹與答案(已校對|待校對)/);
   await expect(page.locator(".question-image")).toHaveCount(0);
   await expect(page.getByText("參考答案", { exact: true })).toHaveCount(0);
   await page

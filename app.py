@@ -240,6 +240,8 @@ def user(authorization: str = Header(default='')):
 
 def unpack(row):
     q = json.loads(row['content'])
+    # Check stored content before legacy display fallbacks alter any fields.
+    q['review_status'] = 'verified' if not quality_problem(q, True) else 'pending'
     q.update(id=row['id'], version=row['version'])
     q['exam'] = exam_number(q)
     q['semester'] = semester_number(q)
@@ -292,7 +294,7 @@ def public(q):
         'source', 'status', 'stem', 'choices', 'interaction_kind',
         'passage_id', 'passage_text',
         'question_type', 'option_a', 'option_b', 'option_c', 'option_d', 'option_e',
-        'difficulty', 'content_origin', 'source_summary'
+        'difficulty', 'content_origin', 'source_summary', 'review_status'
     )
     return {k: q.get(k) for k in fields if k in q}
 

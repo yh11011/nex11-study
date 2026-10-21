@@ -66,6 +66,7 @@ type Question = {
   explanation?: string;
   content_origin?: "original" | "adapted" | "authored";
   source_summary?: string;
+  review_status?: 'verified' | 'pending';
 };
 type Work = {
   answer: string | string[];
@@ -1501,6 +1502,7 @@ function QuestionWork({q, sid, token, api, work, attempt, reviewing, locked, onW
           </button>
         </div>
         <h2>{q.concept}</h2>
+        <p className="question-provenance" aria-label="內容校對狀態">{q.review_status === 'verified' ? '題幹與答案已校對' : '題幹與答案待校對'}</p>
         {q.content_origin === "adapted" && <p className="question-provenance">改編題 · {q.source_summary}</p>}
         {q.content_origin !== "adapted" && q.source_summary && <p className="question-provenance">{q.source_summary}</p>}
         {parsed.passage && (
