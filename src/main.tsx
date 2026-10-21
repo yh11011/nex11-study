@@ -1477,13 +1477,13 @@ function QuestionWork({q, sid, token, api, work, attempt, reviewing, locked, onW
     window.addEventListener('keydown', handle);
     return () => window.removeEventListener('keydown', handle);
   });
-  const interactionLabels: Record<string, string> = {single: '單選題', multiple: '多選題', fill: '填答題', essay: '非選／申論題'};
+  const interactionLabels: Record<string, string> = {single: '單選題', multiple: '多選題', fill: '填答題', essay: '非選／申論題', written: '非選題'};
   return (
     <div className="work-grid" ref={workElement}>
       <section className="panel question-panel" tabIndex={-1}>
         <div className="question-tags">
           <span>{yearLabel(q.year, q.subject)}</span>
-          <span>{q.question_type || interactionLabels[parsed.interactionKind] || labels[q.kind]}</span>
+          <span>{interactionLabels[q.question_type || ''] || q.question_type || interactionLabels[parsed.interactionKind] || labels[q.kind]}</span>
           {q.difficulty && (
             <span className="difficulty-tag" title={cleanDifficultyTooltip(q.difficulty)}>
               {formatDifficulty(q.difficulty)}

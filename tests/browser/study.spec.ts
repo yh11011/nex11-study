@@ -370,6 +370,7 @@ test('reviewed earth paper binds the correct satellite passage and grades agains
  await page.goto('/study/#session/'+id);
  await page.getByRole('button',{name:`前往第 ${index+1} 題`,exact:true}).click();
  await expect(page.getByLabel('內容校對狀態')).toHaveText('題幹與答案已校對');
+ await expect(page.locator('.question-tags')).toContainText('單選題');
  await expect(page.locator('.passage-body')).toContainText('承接第49題');
  await expect(page.locator('.passage-body')).not.toContainText('百葉箱');
  const image=page.locator('.question-images img');
