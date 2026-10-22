@@ -1,4 +1,5 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
+import {CtfWorkspace} from './CtfWorkspace';
 import {CtfLearningPath} from './CtfLearningPath';
 import { CtfSeries } from './CtfSeries';
 import { PaperReader } from './PaperReader';
@@ -6,6 +7,7 @@ import { useLibraryDraft } from './libraryDraft';
 type Api=(path:string,init?:RequestInit)=>Promise<any>;
 export type Item={learning?:{status:string;hint_level:number;help_used:string;completed:boolean};learning_card?:Record<string,string>;learning_objective?:string;prerequisites?:string[];expected_flag_format?:string;can_read_answers?:boolean;question_count?:number;material_flags?:string[];id:string;title:string;subject:string;year:number;description:string;collection?:string;event?:string;mode?:string;runtime_status?:string;sandbox_guide?:string;rights:string;source_url:string;can_grade:boolean;series?:{id:string;title:string;description:string;order:number};difficulty?:{rank:number;label:string;basis:string;explanation:string};series_position?:number;readiness?:'ready'|'setup'|'blocked';readiness_label?:string;blockers?:string[];material_note?:string;verification?:string;assets:{index:number;name:string;visibility:string;pages?:number}[];progress?:{status:string;note:string;minutes:number;solved:number;revealed:number}};
 export function Library({track,api,token,initialId}:{initialId?:string;track:'gsat'|'ctf'|'term';api:Api;token:string}){
+ const ctfLeave=useRef<()=>boolean>(()=>true);
  const [browse,setBrowse]=useState(false);
  const [loadedQuery,setLoadedQuery]=useState<string|null>(null);
  const [items,setItems]=useState<Item[]>([]),[query,setQuery]=useState(''),[subject,setSubject]=useState(''),[selected,setSelected]=useState<Item|null>(null),[error,setError]=useState('');
@@ -14,7 +16,7 @@ export function Library({track,api,token,initialId}:{initialId?:string;track:'gs
   api('/library?track='+track+'&q='+encodeURIComponent(query)).then(v=>{if(alive){setItems(v);setLoadedQuery(query);setError('');if(initialId)setSelected(v.find((i:Item)=>i.id===initialId)||null)}}).catch(e=>alive&&setError(e.message));
  },query?200:0);return()=>{alive=false;clearTimeout(timer)}},[track,token,initialId,query]);
  if(track==='ctf'&&!browse)return <CtfLearningPath api={api} token={token} browse={()=>setBrowse(true)}/>;
- if(track==='ctf')return <><button onClick={()=>setBrowse(false)}>← CTF Learning Path</button><CtfSeries items={items} error={error} reload={()=>api('/library?track=ctf').then(setItems)} renderDetail={(item,close)=><LibraryDetail key={item.id} item={item} api={api} token={token} close={close}/>}/></>;
+ if(track==='ctf')return <><button onClick={()=>ctfLeave.current()&&setBrowse(false)}>← CTF 學習主線</button><CtfSeries items={items} error={error} reload={()=>api('/library?track=ctf').then(setItems)} renderDetail={(item,close,registerLeave)=><CtfWorkspace key={item.id} item={item} api={api} token={token} close={close} onUpdate={()=>api('/library?track=ctf').then(setItems)} registerLeave={guard=>{ctfLeave.current=guard;registerLeave(guard)}}/>}/></>;
  const filtered=(loadedQuery===query?items:[]).filter(i=>!subject||i.subject===subject);
  return <><div className="page-heading"><div><div className="eyebrow">{track==='term'?'SCHOOL EXAMS · ORIGINAL PAPERS':'GSAT · OFFICIAL PAPERS'}</div><h1>{track==='term'?'段考歷屆原卷':'學測歷屆原卷'}</h1><p>{track==='term'?'全部已取得高二來源試卷 · 上下學期與各次段考':'111–115 學年度 · 官方完整 PDF'} · 整卷練習與自評</p></div></div>
  {error&&<p role="alert">{error}</p>}{loadedQuery!==query&&<p role="status">正在搜尋題目…</p>}
