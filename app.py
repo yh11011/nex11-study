@@ -555,6 +555,8 @@ def submit(sid:str,qid:str,body:Submission,uid=Depends(user)):
         if c.execute('SELECT 1 FROM attempts WHERE session_id=? AND question_id=?',(sid,qid)).fetchone():
             raise HTTPException(409,'此題已提交，請重新載入查看結果')
         ensure_session_open(c,sid)
+        if json.loads(session(c,sid,uid)['filters']).get('motorcycle_stage'):
+            raise HTTPException(409,'機車筆試請整份交卷後再檢討')
         method,result=grade_work(q,body)
         aid=str(uuid.uuid4())
         c.execute('INSERT INTO attempts(id,user_id,session_id,question_id,submission_id,answer,note,confidence,elapsed,method,result,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -672,6 +674,8 @@ if DB_PATH.resolve()==(ROOT/'data/study.db').resolve():
 init_db()
 from library import install as install_library
 library_access = install_library(app, db, user, ROOT)
+from motorcycle import install as install_motorcycle
+install_motorcycle(app, db, user, unpack, question, session)
 from notes import install as install_notes
 notes_access = install_notes(app, user, ROOT)
 from study_mcp import install as install_mcp

@@ -31,6 +31,12 @@ if [[ -f data/private/answer-evidence.json ]]; then
     --evidence data/private/answer-evidence.json --output data/catalog.answers.json
   mv data/catalog.answers.json data/catalog.json
 fi
+# Preserve the separately imported official motorcycle bank across exam rebuilds.
+if [[ -f data/private/motorcycle-preserved.json ]]; then
+  "$PYTHON" -m scripts.import_motorcycle --merge-bank data/private/motorcycle-preserved.json \
+    --catalog data/catalog.json --output data/catalog.motorcycle.json
+  mv data/catalog.motorcycle.json data/catalog.json
+fi
 "$PYTHON" scripts/repair_question_materials.py --catalog data/catalog.json \
   --output data/catalog.materials.json --source "$SOURCE" --rendered data/rendered \
   --report data/private/question-materials-report.json

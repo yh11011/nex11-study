@@ -1,0 +1,20 @@
+.motorcycle-page { max-width: 1040px; margin: auto; }
+.motorcycle-hero { padding: 32px; border: 1px solid #c9ded7; border-radius: 20px; background: #edf5f0; margin-bottom: 24px; }
+.motorcycle-eyebrow { color: #386452; font-size: 14px; font-weight: 700; }
+.motorcycle-hero h1 { margin: 14px 0; font-size: clamp(26px, 4vw, 38px); line-height: 1.35; }
+.motorcycle-hero p { line-height: 1.8; max-width: 720px; }
+.motorcycle-steps { display: flex; gap: 24px; padding: 0; margin: 28px 0; list-style: none; flex-wrap: wrap; }
+.motorcycle-steps strong { color: #386452; margin-right: 6px; }
+.motorcycle-page .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.motorcycle-page a.primary,.motorcycle-page a.secondary { display: inline-flex; align-items: center; text-decoration: none; padding: 12px 18px; border-radius: 10px; }
+.motorcycle-small { font-size: 13px; color: #56665e; }
+.motorcycle-next,.motorcycle-results .panel { margin: 24px 0; padding: 24px; }
+.motorcycle-paper-title { display:flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.motorcycle-scores { display: flex; flex-wrap: wrap; gap: 40px; margin: 20px 0; }
+.motorcycle-scores strong { font-size: 36px; display: block; color: #315e4b; }
+.motorcycle-scores span { font-size: 14px; color: #596760; }
+.motorcycle-page details { border-top: 1px solid #e0e6e1; padding: 16px 0; }
+.motorcycle-page summary { cursor:pointer; font-weight: 600; line-height: 1.8; }
+.motorcycle-explanation { margin: 16px 0; padding: 16px; background: #f5f7f4; border-radius: 10px; line-height: 1.8; }
+.motorcycle-rule { white-space: pre-line; }
+@media(max-width:600px) { .motorcycle-hero {padding:22px 18px;} .motorcycle-steps {display:grid;gap:12px;} .motorcycle-results .panel {padding:18px;} .motorcycle-page .actions > * {width:100%;justify-content:center;} }

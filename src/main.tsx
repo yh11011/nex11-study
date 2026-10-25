@@ -36,6 +36,7 @@ import "katex/dist/katex.min.css";
 import "./style.css";
 const Library = React.lazy(() => import("./Library").then(m => ({default:m.Library})));
 const Notes = React.lazy(() => import("./Notes").then(m => ({default:m.Notes})));
+import { Motorcycle } from "./Motorcycle";
 import { Mcp } from "./Mcp";
 import { useSessionWork, hasAnswer } from "./sessionWork";
 import { parseQuestion } from "./presentation";
@@ -309,6 +310,7 @@ function App() {
             ["practice", "段考練習", BookOpen],
             ["gsat", "學測", BookMarked],
             ["information", "資訊類", Code2],
+            ["motorcycle", "機車筆試", MapPin],
             ["notes", "Markdown 筆記", BookMarked],
             ["mcp", "AI 連接與摘要", Globe2],
             ["review", "錯題複習", RotateCcw],
@@ -361,6 +363,7 @@ function App() {
               : (
                   {
                     home: "學習首頁",
+                    motorcycle: "機車筆試",
                     practice: "開始練習",
                     review: "錯題複習",
                     analytics: "學習分析",
@@ -387,6 +390,7 @@ function App() {
             {active === "term" && <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"term"} track="term" initialId={route.split("/")[1]} api={api} token={token}/></React.Suspense>}
             {active === "gsat" && (access?.gsat ? <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"gsat"} track="gsat" api={api} token={token}/></React.Suspense> : <p>此帳號沒有可存取的學測資料。</p>)}
             {active === "ctf" && <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"ctf"} track="ctf" api={api} token={token} /></React.Suspense>}
+            {active === "motorcycle" && <Motorcycle key={uid} api={api} />}
             {active === "mcp" && <Mcp key={uid} api={api} />}
             {active === "notes" && <React.Suspense fallback={<p>正在載入筆記工作區…</p>}><Notes key={uid} api={api} uid={uid} editor={editor} /></React.Suspense>}
             {active === "information" && <><h1>資訊類</h1><div className="subject-grid"><button className="subject-card" onClick={() => navigate("practice/APCS")}><h2>APCS</h2><p>程式識讀、演算法與資料結構</p></button><button className="subject-card" onClick={() => navigate("ctf")}><h2>CTF</h2><p>CSAW 題庫、旗標驗證與五日練習</p></button></div></>}
@@ -560,10 +564,10 @@ function Home({
           <p>不急著做完所有題目，先把一個觀念弄懂。</p>
         </div>
         <div className="date-note">
-          三大学習領域<span>按自己的目標前進</span>
+          學習領域<span>按自己的目標前進</span>
         </div>
       </div>
-      <div className="subject-grid learning-tracks">{[["practice","段考","台中一中歷屆試題 · 九科練習"],["gsat","學測","官方原卷 · 年度與科目"],["information","資訊類","APCS · CTF 競賽練習"]].filter(([p])=>p!=="gsat"||showGsat).map(([p,t,d])=><button className="subject-card" key={p} onClick={()=>navigate(p)}><h2>{t}</h2><p>{d}</p></button>)}</div>
+      <div className="subject-grid learning-tracks">{[["practice","段考","台中一中歷屆試題 · 九科練習"],["gsat","學測","官方原卷 · 年度與科目"],["information","資訊類","APCS · CTF 競賽練習"],["motorcycle","機車筆試","先診斷 50 題，再依弱點補強"]].filter(([p])=>p!=="gsat"||showGsat).map(([p,t,d])=><button className="subject-card" key={p} onClick={()=>navigate(p)}><h2>{t}</h2><p>{d}</p></button>)}</div>
       <section className="hero">
         <div>
           <span className="pill">專注練習 · 累積理解</span>
@@ -991,12 +995,12 @@ function SessionPage({sid, token, uid, api, updated}: {
         <div><strong>{session.attempts.filter(a => a.method === 'self' && a.result !== 'pending').length}</strong><span>已自評題目</span></div>
         <div><strong>{session.attempts.filter(a => a.result === 'pending').length}</strong><span>待自評</span></div>
       </div>
-      {!!unanswered.length && <p>未作答（不計錯）：{unanswered.map(q => `第 ${session.questions.indexOf(q) + 1} 題`).join('、')}</p>}
+      {!!unanswered.length && <p>{session.filters.subject === '機車筆試' ? '未作答（納入診斷缺口）：' : '未作答（不計錯）：'}{unanswered.map(q => `第 ${session.questions.indexOf(q) + 1} 題`).join('、')}</p>}
       <div className="actions">
         <button className="primary" onClick={() => startReview()}>開始檢討 <ArrowRight size={16} /></button>
         <button className="secondary" onClick={() => startReview(true)}>查看全部已答題</button>
         <button className="secondary" onClick={() => navigate('analytics')}>查看學習分析</button>
-        <button className="secondary" onClick={() => navigate('practice/' + session.filters.subject)}>再練一組</button>
+        <button className="secondary" onClick={() => navigate(session.filters.subject === '機車筆試' ? 'motorcycle' : 'practice/' + session.filters.subject)}>{session.filters.subject === '機車筆試' ? '查看弱點與下一步' : '再練一組'}</button>
       </div>
     </section>;
   }
@@ -1026,7 +1030,7 @@ function SessionPage({sid, token, uid, api, updated}: {
     </div>
     {confirm && <div className="batch-overlay"><section className="panel batch-dialog" role="dialog" aria-modal="true" aria-labelledby="batch-title" tabIndex={-1}>
       <h2 id="batch-title">{retry ? '確認交卷結果' : '確認交卷'}</h2>
-      <p>已填答 {answered} 題，未填答 {missing.length} 題。交卷後答案將鎖定，未答題不計錯。</p>
+      <p>已填答 {answered} 題，未填答 {missing.length} 題。交卷後答案將鎖定，{session.filters.subject === '機車筆試' ? '未答題會納入診斷缺口。' : '未答題不計錯。'}</p>
       {retry && <p>上次交卷尚未確認成功，請重試同一份答案。</p>}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="actions">
@@ -1420,7 +1424,7 @@ function QuestionWork({q, sid, token, api, work, attempt, reviewing, locked, onW
 }) {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [located, setLocated] = useState(-1);
-  const [supplementOpen, setSupplementOpen] = useState(!!work?.note);
+  const [supplementOpen, setSupplementOpen] = useState(q.subject === "機車筆試" || !!work?.note);
   const workElement = useRef<HTMLDivElement>(null);
   const currentWork = useRef(work);
   currentWork.current = work;

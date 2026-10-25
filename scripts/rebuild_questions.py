@@ -92,6 +92,8 @@ def prepare(root, source, stage, reviews=None, paper_evidence=None):
             if digest(src)!=asset['sha256']:raise ValueError('Source PDF checksum mismatch')
             if not dest.exists():
                 dest.parent.mkdir(parents=True,exist_ok=True);os.link(src,dest)
+    from scripts.import_motorcycle import preserve_for_rebuild
+    preserve_for_rebuild(root, stage)
     manifest={'baseline':baseline,'code_sha256':code,'source_sha256':sources,'source':str(source),
               'created':datetime.datetime.now(datetime.timezone.utc).isoformat()}
     (stage/'build-inputs.json').write_text(json.dumps(manifest,indent=2))

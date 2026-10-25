@@ -7,6 +7,7 @@
 | 作答、題目、紀錄及登入 API | `app.py` | `tests/test_api.py`、`tests/test_batch_submission.py` | pytest tests/test_api.py tests/test_batch_submission.py |
 | 前端主流程與整組交卷／檢討 | `src/main.tsx` | `src/presentation.ts`（題組、題幹與選項呈現）、 `src/sessionWork.ts`（跨題答案與同步佇列）、`src/style.css`、`src/MathText.tsx`（公式顯示） | npm run build；tests/browser/batch.spec.ts、tests/browser/math.spec.ts |
 | 完整段考／學測原卷、逐題索引與進度 | `library.py` | `src/Library.tsx`、`src/libraryDraft.ts`（帳號隔離的原卷進度草稿）、`src/PaperReader.tsx`、`scripts/build_exam_materials.py`、私人清冊 `data/private/` | tests/test_library.py、tests/test_exam_materials.py；tests/browser/papers.spec.ts |
+| 機車筆試診斷、弱點補強與官方題庫 | `motorcycle.py`、`src/Motorcycle.tsx` | `scripts/import_motorcycle.py`（私人候選及重建保留）、`scripts/publish_motorcycle.py`（交易發布）、`docs/MOTORCYCLE.md` | tests/test_motorcycle.py；tests/browser/motorcycle.spec.ts |
 | 筆記 | `notes.py` | `notes_vault.py`、`src/Notes.tsx`、`src/notes.css`、`tests/test_notes.py` | tests/test_notes.py；tests/browser/notes.spec.ts |
 | CTF 主線、提示、補強與本機 sandbox | `ctf_path.py`、`ctf_learning.py` | `ctf_education.py`（自有教材）、`ctf_readiness.py`、`ctf_runtime.py`、`sandbox/run_verified.py`、`library.py`、`src/CtfLearningPath.tsx`、`src/CtfWorkspace.tsx`（共用作答、Flag、筆記與離開保護）、`src/CtfLearningTools.tsx`（環境與提示）、`src/ctf.css`（響應式工作區）；規格見 `docs/CTF_LEARNING_PATH.md` | tests/test_ctf_learning.py、tests/test_ctf_path_acceptance.py；tests/browser/ctf-path.spec.ts；scripts/audit_ctf_path.py |
 | CTF 分類題庫與原題匯入 | `ctf_series.py` | `src/CtfSeries.tsx`、`scripts/import_ctf.py`、`scripts/prepare_ctf_path.py`（保留原題的主線 overlay）、`tests/test_ctf_series.py` | tests/test_ctf_series.py |
@@ -29,6 +30,7 @@
 
 每輪修改後核對並新增一筆，最多 20 筆，最新在前；純討論與唯讀查詢不新增。
 
+- 2026-10-25：新增機車筆試 50 題診斷、50 題依弱點補強及 10 題追加練習，沿用草稿、交卷與圖片保護；官方原題與附圖留私人資料，段考重建保留機車題庫。
 - 2026-10-22：主線與分類題庫共用 CTF 作答工作區，題目／Flag 雙欄與手機單欄、操作回饋及重試、收合提示與筆記、草稿離開保護；沿用既有 API 與隔離 sandbox。
 - 2026-10-21：新增同快照素材缺件清單與發布驗證，已停用聽力仍列缺音檔；原卷答案區分未附／待核對／來源附答案，補匯同步清冊。既有原卷 API 與閱讀介面沿用；修正 notes_vault.py 背景索引快速完成時的輪詢競態。
 - 2026-10-21：核對 11412 地科題組、圖形選項與來源標示；有矛盾的原題以獨立改編版替換，保留來源與歷史。新增 PDF 基線選取、綁定範圍的解答遮除，改編說明不在作答前洩漏詳解；pytest 成功資料自動清理、失敗資料限量保留。
@@ -48,4 +50,3 @@
 - 2026-10-07：新增訪客登入功能；提供免帳號直接體驗題庫練習、提交答題與學習分析，支援獨立訪客 session/草稿隔離、訪客 JWT 簽發及訪客模式狀態標示。
 - 2026-10-07：強化題庫穩定度與零缺漏防護；修復緊湊／行內／數字選項解析與非選題題型判定，加入題幹與選項結構稽核閘門，確保上線服務試題 100% 具備有效題幹與完整選項。
 - 2026-10-07：題庫資料結構重構為獨立欄位（題目類型、題幹、選項A~E五欄位、答案、詳解、純數字難度），答題頁面加大文字字體、難度採純數字顯示、各選項欄位內容直接呈現。
-- 2026-10-04：MCP 新增完整筆記管理、分類／圖譜查詢及遷移工具；獨立筆記寫入授權。
