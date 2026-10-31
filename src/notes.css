@@ -1,8 +1,8 @@
 .vault {
-  --vault-accent: #7964be;
-  --vault-line: #e5e3ec;
-  --vault-muted: #807a90;
-  color: #393444;
+  --vault-accent: #6c56b5;
+  --vault-line: #e2dfec;
+  --vault-muted: #767087;
+  color: #2f2a3a;
 }
 .vault-header {
   display: flex;
@@ -13,12 +13,13 @@
 }
 .vault-header h1 {
   margin: 4px 0;
-  font-size: 30px;
+  font-size: 28px;
+  letter-spacing: -0.5px;
 }
 .vault-header small {
   letter-spacing: 2px;
   color: var(--vault-accent);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
 }
 .vault-actions {
@@ -30,24 +31,27 @@
 .vault button,
 .vault-button {
   border: 1px solid var(--vault-line);
-  border-radius: 7px;
+  border-radius: 8px;
   background: #fff;
-  padding: 8px 12px;
+  padding: 8px 13px;
   color: inherit;
   font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
   text-decoration: none;
+  transition: all 0.15s ease;
 }
-.vault button:hover,
+.vault button:hover:not(:disabled),
 .vault-button:hover {
-  border-color: var(--vault-accent);
-  background: #f5f2fb;
+  border-color: #b4a5df;
+  background: #f6f3fc;
 }
 .vault button.active,
 .vault button[aria-selected="true"] {
-  background: #ede8f8;
-  color: #63479e;
-  border-color: #d6c8ed;
+  background: #ece6fa;
+  color: #553a99;
+  border-color: #cbbbe8;
+  font-weight: 600;
 }
 .vault button:disabled {
   opacity: 0.45;
@@ -57,10 +61,10 @@
 .vault select {
   width: 100%;
   border: 1px solid var(--vault-line);
-  border-radius: 6px;
+  border-radius: 7px;
   background: #fff;
   color: inherit;
-  padding: 9px;
+  padding: 9px 11px;
   font-size: 13px;
   margin-top: 6px;
 }
@@ -72,12 +76,13 @@
 }
 .vault-columns {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) 210px;
+  grid-template-columns: 230px minmax(0, 1fr) 220px;
   border: 1px solid var(--vault-line);
-  border-radius: 12px;
+  border-radius: 14px;
   overflow: hidden;
   min-height: 70vh;
   background: #fff;
+  box-shadow: 0 4px 18px rgba(57, 52, 68, 0.04);
 }
 .vault-left,
 .vault-right {

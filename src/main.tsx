@@ -563,6 +563,7 @@ function Home({
   showGsat:boolean;
 }) {
   const unfinished = sessions.find((s) => !s.completed && s.submitted < s.questions.length);
+  const isInstalledApp = typeof window !== "undefined" && (window.matchMedia("(display-mode: standalone)").matches || (window.navigator as any).standalone === true || /; wv\)|\bwv\b/i.test(window.navigator.userAgent));
   return (
     <>
       <div className="page-heading">
@@ -615,7 +616,7 @@ function Home({
           <span className="spark s2">✦</span>
         </div>
       </section>
-      <section className="app-qr-section" aria-label="手機 App 掃碼下載">
+      {!isInstalledApp && <section className="app-qr-section" aria-label="手機 App 掃碼下載">
         <div className="app-qr-container">
           <div className="app-qr-code-box">
             <img
@@ -652,7 +653,7 @@ function Home({
             </div>
           </div>
         </div>
-      </section>
+      </section>}
       <div className="stats-grid">
         {[
           [BookOpen, stats.unique, "已練習題目", "以不同題目計算"],
