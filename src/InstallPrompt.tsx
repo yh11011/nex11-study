@@ -12,7 +12,7 @@ export function InstallPrompt() {
     // Check if running in standalone mode (already installed)
     const isStandaloneMode =
       window.matchMedia("(display-mode: standalone)").matches ||
-      (window.navigator as any).standalone === true;
+      (window.navigator as any).standalone === true || /; wv\)|\bwv\b/i.test(window.navigator.userAgent);
     setIsStandalone(isStandaloneMode);
 
     // Check dismissal status in local storage

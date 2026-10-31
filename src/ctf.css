@@ -4,14 +4,31 @@
 .ctf-heading {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 16px;
   margin-bottom: 24px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border-light, #e0e6dd);
+  padding: 22px 26px;
+  border-radius: 16px;
+  box-shadow: var(--shadow-xs);
 }
 .ctf-heading h2 {
-  font-size: clamp(1.5rem, 3vw, 2rem);
-  margin: 16px 0;
+  font-size: clamp(1.45rem, 2.8vw, 1.85rem);
+  margin: 12px 0;
   overflow-wrap: anywhere;
+  color: #1d2f24;
+}
+.ctf-heading > button {
+  background: #edf4ee;
+  border: 1px solid #cbe0cf;
+  color: #264a32;
+  font-weight: 600;
+  white-space: nowrap;
+  align-self: center;
+}
+.ctf-heading > button:hover {
+  background: #dcebe0;
 }
 .ctf-tags {
   display: flex;
@@ -19,11 +36,13 @@
   gap: 8px;
 }
 .ctf-tags span {
-  padding: 5px 10px;
-  background: var(--surface, #fff);
-  border: 1px solid #ccd5ca;
-  border-radius: 20px;
-  font-size: 0.85rem;
+  padding: 4px 11px;
+  background: #f4f7f2;
+  border: 1px solid #d4ded2;
+  color: #3a5241;
+  font-weight: 500;
+  border-radius: 999px;
+  font-size: 0.82rem;
 }
 .ctf-grid {
   display: grid;
@@ -42,10 +61,21 @@
   overflow-wrap: anywhere;
 }
 .ctf-workspace button {
-  padding: 10px 14px;
+  padding: 10px 15px;
   border-radius: 8px;
   cursor: pointer;
   overflow-wrap: anywhere;
+  font-weight: 500;
+  transition: all 0.15s ease;
+}
+.ctf-workspace button:not(.primary) {
+  border: 1px solid #ced8cb;
+  background: #f6f9f4;
+  color: #2a4232;
+}
+.ctf-workspace button:not(.primary):hover:not(:disabled) {
+  background: #e9f0e5;
+  border-color: #aebfa8;
 }
 .ctf-workspace button:disabled {
   cursor: default;
@@ -56,11 +86,16 @@
   outline-offset: 3px;
 }
 .ctf-workspace h3 {
-  margin: 0 0 16px;
+  margin: 0 0 14px;
+  color: #213629;
 }
 .ctf-workspace .ctf-objective {
-  border-left: 3px solid #537b59;
-  padding-left: 12px;
+  border-left: 4px solid #4d7854;
+  background: #f4f8f2;
+  padding: 12px 16px;
+  border-radius: 4px 8px 8px 4px;
+  color: #2a4231;
+  font-weight: 500;
 }
 .ctf-answer form {
   display: grid;
@@ -69,7 +104,8 @@
 .ctf-answer input {
   width: 100%;
   min-width: 0;
-  font-family: monospace;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  background: #fbfcfa;
 }
 .ctf-answer [role="status"]:empty {
   display: none;
