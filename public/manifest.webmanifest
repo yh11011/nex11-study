@@ -1,0 +1,59 @@
+{
+  "id": "/study/",
+  "name": "Study · 每一道題，向前一步",
+  "short_name": "Study",
+  "description": "完整學測／段考歷屆試題、機車筆試與 CTF 資安題庫，支援離線作答、草稿保存與詳解檢討。",
+  "start_url": "/study/",
+  "scope": "/study/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "portrait-primary",
+  "background_color": "#f7f8f4",
+  "theme_color": "#f7f8f4",
+  "icons": [
+    {
+      "src": "/study/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/study/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/study/icons/icon-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "題庫練習",
+      "short_name": "練習",
+      "url": "/study/#home",
+      "icons": [{ "src": "/study/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "歷屆原卷",
+      "short_name": "原卷",
+      "url": "/study/#papers",
+      "icons": [{ "src": "/study/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "學習筆記",
+      "short_name": "筆記",
+      "url": "/study/#notes",
+      "icons": [{ "src": "/study/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "機車筆試",
+      "short_name": "機車",
+      "url": "/study/#motorcycle",
+      "icons": [{ "src": "/study/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

@@ -171,7 +171,7 @@ def unpack(row):
     q['semester'] = semester_number(q)
     # If content was not migrated into structured schema (legacy version),
     # provide non-breaking fallback so display works without changing historical version
-    if 'stem' not in q:
+    if not q.get('stem'):
         q['stem'] = q.get('body', '')
     if 'choices' not in q:
         raw_opts = q.get('options') or []
@@ -209,6 +209,40 @@ def exam_number(q):
 
 def semester_number(q):
     return exam_coordinates(q)[0]
+
+
+FIGURE_DEPENDENCY = re.compile(r'如圖|附圖|見圖|下圖|右圖|左圖|圖[一二三四五六七八九十\d]|圖\s*\(|坐標圖|曲線圖|示意圖')
+ANSWER_SNIPPET = re.compile(r'^\s*\d{1,3}\s*[.．、]\s*(?:解析|答案|答)\s*[:：]|^\s*(?:解析|答案|答)\s*[:：]|^\s*\d{1,3}\s*[.．、]\s*答\s*[:：]?\s*[A-E1-5]')
+ANSWER_MARKERS = ('參考答案', '試題答案', '試題詳解', '簡答對照表', '請依原題作答', '請依下方原卷作答', '來源逐題文字不完整')
+
+
+def is_stable(q: dict) -> bool:
+    stem = str(q.get('stem') or '').strip()
+    if not stem:
+        return False
+    is_moto = q.get('subject') == '機車筆試'
+    if is_moto:
+        if len(stem) < 5:
+            return False
+    else:
+        if len(stem) < 5:
+            return False
+        if len(stem) < 11 and not (stem.endswith(('？', '?', '：', ':')) or any(tag in stem for tag in ('如圖', '附圖'))):
+            return False
+    if ANSWER_SNIPPET.search(stem):
+        return False
+    if any(m in stem for m in ANSWER_MARKERS):
+        return False
+    if '聽力' in q.get('source_id', '') and not q.get('audio_materials'):
+        return False
+    is_ch = q.get('kind') in ('single', 'multiple') or q.get('question_type') in ('單選題', '多選題', '選擇題')
+    if is_ch:
+        choices = [ch for ch in q.get('choices', []) if str(ch.get('text', '')).strip()]
+        if len(choices) < 2:
+            return False
+    if FIGURE_DEPENDENCY.search(stem) and not q.get('images'):
+        return False
+    return True
 
 
 def public(q):
@@ -320,11 +354,11 @@ def health():
 def catalog(uid=Depends(user)):
     with db() as c:
         qs = [unpack(r) for r in c.execute('SELECT * FROM question_versions WHERE active=1')]
-        units, classified = unit_catalog(c, [q for q in qs if q['status']=='ready'])
+        units, classified = unit_catalog(c, [q for q in qs if q['status']=='ready' and is_stable(q)])
     subjects = []
     for name in ['國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','地理','公民','APCS']:
         group = [q for q in qs if q['subject']==name]
-        ready_qs = [q for q in group if q['status']=='ready']
+        ready_qs = [q for q in group if q['status']=='ready' and is_stable(q)]
         subjects.append({'name':name,'ready':len(ready_qs),'pending':len(group)-len(ready_qs),
                          'concepts':sorted(set(q['concept'] for q in ready_qs)),
                          'units':[u for u in units if u['subject']==name],
@@ -340,7 +374,7 @@ def questions(response: Response, subject: str = '', concept: str = '', unit_id:
     with db() as c:
         qs = [unpack(r) for r in c.execute("SELECT * FROM question_versions WHERE active=1 AND status='ready'")]
         selected_sources = selected_unit_sources(c, unit_id, subject)
-    filtered=[q for q in qs if (selected_sources is None or q['source_id'] in selected_sources) and (not subject or q['subject']==subject) and (not concept or q['concept']==concept) and (not year or q['year']==year) and (not exam or q['exam']==exam) and (not semester or q['semester']==semester)]
+    filtered=[q for q in qs if (selected_sources is None or q['source_id'] in selected_sources) and is_stable(q) and (not subject or q['subject']==subject) and (not concept or q['concept']==concept) and (not year or q['year']==year) and (not exam or q['exam']==exam) and (not semester or q['semester']==semester)]
     response.headers['X-Total-Count']=str(len(filtered))
     response.headers['X-Next-Offset']=str(offset+limit) if offset+limit<len(filtered) else ''
     return [public(q) for q in filtered[offset:offset+limit]]
@@ -394,16 +428,6 @@ def new_session(body: NewSession, uid=Depends(user)):
         first,latest,groups=metrics(records(c,uid))
         weak={(g['subject'],g['concept']) for g in groups if g['state']=='weak'}
         qs=[unpack(r) for r in c.execute("SELECT * FROM question_versions WHERE active=1 AND status='ready'")]
-        def is_stable(q):
-            stem = str(q.get('stem') or '').strip()
-            if not stem or (len(stem) < 5 and not any(tag in stem for tag in ('如圖', '如右圖', '附圖'))):
-                return False
-            is_ch = q.get('kind') in ('single', 'multiple') or q.get('question_type') in ('單選題', '多選題', '選擇題')
-            if is_ch:
-                choices = [ch for ch in q.get('choices', []) if str(ch.get('text', '')).strip()]
-                if len(choices) < 2:
-                    return False
-            return True
         selected_sources = selected_unit_sources(c, body.unit_id, body.subject)
         qs=[q for q in qs if (selected_sources is None or q['source_id'] in selected_sources) and is_stable(q) and q['subject']==body.subject and (not body.concept or q['concept']==body.concept) and (not body.year or q['year']==body.year) and (not body.exam or q['exam']==body.exam) and (not body.semester or q['semester']==body.semester)]
         def rank(q):
@@ -698,11 +722,33 @@ from study_mcp import install as install_mcp
 study_mcp = install_mcp(app, db, user, ROOT, unpack, question, library_access, notes_access, analytics)
 
 
+@app.api_route('/study/api/app-download', methods=['GET', 'HEAD'])
+@app.api_route('/study/download', methods=['GET', 'HEAD'])
+def download_app():
+    apk_path = ROOT / 'public/Study.apk'
+    if not apk_path.exists():
+        apk_path = ROOT / 'dist/Study.apk'
+    if not apk_path.exists():
+        raise HTTPException(404, '應用程式檔案準備中')
+    return FileResponse(
+        apk_path,
+        media_type='application/vnd.android.package-archive',
+        filename='Study.apk',
+        headers={
+            'Content-Disposition': 'attachment; filename="Study.apk"',
+            'Cache-Control': 'no-cache',
+        }
+    )
+
+
 @app.get('/study/{path:path}')
 def frontend(path:str):
     dist=Path(os.environ.get('STUDY_DIST',ROOT/'dist')); target=(dist/path).resolve()
     if target.is_relative_to(dist.resolve()) and target.is_file():
-        return FileResponse(target,headers={'Cache-Control':'public, max-age=31536000, immutable' if path.startswith('assets/') else 'no-cache'})
+        headers = {'Cache-Control':'public, max-age=31536000, immutable' if path.startswith('assets/') else 'no-cache'}
+        if path == 'sw.js':
+            headers['Service-Worker-Allowed'] = '/study/'
+        return FileResponse(target, headers=headers)
     if path.startswith(('api/','assets/')): raise HTTPException(404)
     if not (dist/'index.html').exists(): raise HTTPException(503,'前端尚未建置')
     return FileResponse(dist/'index.html',headers={'Cache-Control':'no-cache'})

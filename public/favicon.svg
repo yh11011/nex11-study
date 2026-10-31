@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#294a3c"/>
+  <ellipse cx="256" cy="133" rx="22" ry="22" fill="#c9db96"/>
+  <!-- Left Page -->
+  <polygon points="136,196 241,166 241,336 136,366" fill="#faf8ec"/>
+  <!-- Right Page -->
+  <polygon points="271,166 376,196 376,366 271,336" fill="#faf8ec"/>
+  <!-- Center spine line -->
+  <line x1="256" y1="161" x2="256" y2="346" stroke="#294a3c" stroke-width="6"/>
+  <!-- Step / Forward accent -->
+  <polygon points="296,266 341,236 296,236" fill="#c9db96"/>
+</svg>

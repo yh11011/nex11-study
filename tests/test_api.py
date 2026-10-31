@@ -473,3 +473,30 @@ def test_reviewed_astronomy_paper_keeps_disputed_originals_and_uses_labelled_rep
     result=submit(client,s,selected,['A']).json()
     assert result['result']=='correct' and result['reference'].startswith('改編參考答案：A')
     assert '1.76' in result['explanation']
+
+
+def test_pwa_assets_and_service_worker(client):
+    r_manifest = client.get('/study/manifest.webmanifest')
+    assert r_manifest.status_code == 200
+    manifest = r_manifest.json()
+    assert manifest['display'] == 'standalone'
+    assert manifest['start_url'] == '/study/'
+    assert len(manifest['icons']) >= 2
+
+    r_sw = client.get('/study/sw.js')
+    assert r_sw.status_code == 200
+    assert r_sw.headers.get('Service-Worker-Allowed') == '/study/'
+    assert 'study-cache-v1' in r_sw.text
+
+    r_icon = client.get('/study/icons/icon-192.png')
+    assert r_icon.status_code == 200
+    assert r_icon.headers.get('content-type') == 'image/png'
+
+    r_apk = client.get('/study/api/app-download')
+    assert r_apk.status_code == 200
+    assert r_apk.headers.get('content-disposition') == 'attachment; filename="Study.apk"'
+    assert r_apk.headers.get('content-type') == 'application/vnd.android.package-archive'
+
+    r_qr = client.get('/study/qr-download.svg')
+    assert r_qr.status_code == 200
+

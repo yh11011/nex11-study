@@ -30,6 +30,9 @@ import {
   Flag,
   Send,
   MapPin,
+  Download,
+  Smartphone,
+  QrCode,
 } from "lucide-react";
 import { MathText } from "./MathText";
 import "katex/dist/katex.min.css";
@@ -38,6 +41,8 @@ const Library = React.lazy(() => import("./Library").then(m => ({default:m.Libra
 const Notes = React.lazy(() => import("./Notes").then(m => ({default:m.Notes})));
 import { Motorcycle } from "./Motorcycle";
 import { Mcp } from "./Mcp";
+import { InstallPrompt } from "./InstallPrompt";
+import { useSwipe } from "./useSwipe";
 import { useSessionWork, hasAnswer } from "./sessionWork";
 import { parseQuestion } from "./presentation";
 
@@ -384,6 +389,7 @@ function App() {
           <Login onLogin={login} />
         ) : (
           <div className="content">
+            <InstallPrompt />
             {error && (
               <div className="notice error" role="alert">
                 {error} <button onClick={updated}>重試</button>
@@ -607,6 +613,44 @@ function Home({
           </div>
           <span className="spark s1">✦</span>
           <span className="spark s2">✦</span>
+        </div>
+      </section>
+      <section className="app-qr-section" aria-label="手機 App 掃碼下載">
+        <div className="app-qr-container">
+          <div className="app-qr-code-box">
+            <img
+              src="/study/qr-download.svg"
+              alt="手機掃描立即下載 Study App"
+              className="app-qr-image"
+              width="168"
+              height="168"
+            />
+            <span className="app-qr-scan-tag">
+              <QrCode size={13} /> 相機直接掃描
+            </span>
+          </div>
+          <div className="app-qr-content">
+            <div className="app-qr-pill">
+              <Smartphone size={14} /> 手機 App 專屬安裝
+            </div>
+            <h2>相機掃描 QR Code，即刻開始下載</h2>
+            <p className="app-qr-desc">
+              拿起手機打開相機或掃描器對準 QR 碼，開啟連結後<strong>立即自動啟動下載安裝檔（Study.apk）</strong>，完全無須額外點擊或繁瑣操作！
+            </p>
+            <div className="app-qr-footer">
+              <a
+                href="/study/api/app-download"
+                className="app-qr-manual-btn"
+                download="Study.apk"
+              >
+                <Download size={16} />
+                <span>直接下載 Study.apk (13 KB)</span>
+              </a>
+              <span className="app-qr-badge-text">
+                ✓ 支援 Android 實機安裝 · 離線極速運作 · 實體返回鍵適配
+              </span>
+            </div>
+          </div>
         </div>
       </section>
       <div className="stats-grid">
@@ -930,6 +974,11 @@ function SessionPage({sid, token, uid, api, updated}: {
     const length = view === 'review' ? reviewIds.length : session?.questions.length || 0;
     setIndex(i => Math.max(0, Math.min(length - 1, i + delta)));
   };
+  const swipeRef = useSwipe<HTMLDivElement>({
+    onSwipeLeft: () => move(1),
+    onSwipeRight: () => move(-1),
+    disabled: view !== 'work' && view !== 'review',
+  });
   const startReview = (all = false) => {
     if (!session) return;
     const ids = session.questions.filter(q => session.attempts.some(a => a.question_id === q.id && (all || a.result !== 'correct'))).map(q => q.id);
@@ -1031,10 +1080,12 @@ function SessionPage({sid, token, uid, api, updated}: {
       disabled={busy || retry} className={(index === i ? 'current ' : '') + (session.attempts.some(a => a.question_id === q.id) || hasAnswer(drafts.works[q.id]) ? 'done' : '')}
       onClick={() => setIndex(i)}>{i + 1}</button>)}</div>}
     {!reviewing && !!drafts.errors.length && <div className="notice error" role="alert">{drafts.errors[0]} 答案仍保留於本頁。</div>}
-    {current && <QuestionWork key={current.id + token + view} q={current} sid={sid} token={token} api={api}
-      work={attempt ? {...attempt, revision: 0} : drafts.works[current.id]} attempt={attempt} reviewing={reviewing}
-      locked={completed || busy || retry || confirm} onWork={partial => drafts.change(current.id, partial)} onAttempt={onAttempt}
-      onMove={move} onReviewBusy={setReviewBusy} onReviewError={setReviewError} />}
+    <div ref={swipeRef} className="session-swipe-area">
+      {current && <QuestionWork key={current.id + token + view} q={current} sid={sid} token={token} api={api}
+        work={attempt ? {...attempt, revision: 0} : drafts.works[current.id]} attempt={attempt} reviewing={reviewing}
+        locked={completed || busy || retry || confirm} onWork={partial => drafts.change(current.id, partial)} onAttempt={onAttempt}
+        onMove={move} onReviewBusy={setReviewBusy} onReviewError={setReviewError} />}
+    </div>
     <div className="question-bottom batch-toolbar">
       <button className="secondary" disabled={index === 0 || busy || retry || reviewBusy || reviewError} onClick={() => move(-1)}><ArrowLeft size={16} />上一題</button>
       <span>{reviewing ? '集中檢討' : '← → 切題 · 交卷前皆可修改'}</span>

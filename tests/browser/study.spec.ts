@@ -237,7 +237,7 @@ test('restricted GSAT disappears from navigation and home',async({page})=>{
  await login(page);
  await page.route('**/study/api/access',r=>r.fulfill({json:{authenticated:true,gsat:false,ctf:false}}));
  await page.reload();
- await expect(page.locator('.subject-card')).toHaveCount(12);
+ await expect(page.locator('.subject-card')).toHaveCount(13);
  await expect(page.getByRole('link',{name:'學測',exact:true})).toHaveCount(0);
  await page.goto('/study/#gsat');
  await expect(page.getByText('此帳號沒有可存取的學測資料。')).toBeVisible();
