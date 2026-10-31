@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from scripts.audit_question_db import audit_question
 from scripts.question_quality import quality_problem
 from scripts.catalog_store import extract_difficulty_number, import_catalog_into
+from curriculum_units import init_schema as init_unit_schema, unit_catalog, unit_sources
 
 ROOT = Path(__file__).parent
 DB_PATH = Path(os.environ.get('STUDY_DB', ROOT / 'data/study.db'))
@@ -123,6 +124,7 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_feedbacks_user ON question_feedbacks(user_id, created);
         PRAGMA user_version=1;
         ''')
+        init_unit_schema(c)
 
 
 def import_catalog():
@@ -318,30 +320,43 @@ def health():
 def catalog(uid=Depends(user)):
     with db() as c:
         qs = [unpack(r) for r in c.execute('SELECT * FROM question_versions WHERE active=1')]
+        units, classified = unit_catalog(c, [q for q in qs if q['status']=='ready'])
     subjects = []
     for name in ['國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','地理','公民','APCS']:
         group = [q for q in qs if q['subject']==name]
-        subjects.append({'name':name,'ready':sum(q['status']=='ready' for q in group),'pending':sum(q['status']!='ready' for q in group),
-                         'concepts':sorted(set(q['concept'] for q in group if q['status']=='ready')),
-                         'semesters':sorted(set(q['semester'] for q in group if q['status']=='ready' and q['semester'])),
-                         'exams':sorted(set(q['exam'] for q in group if q['status']=='ready' and q['exam'])),
-                         'years':sorted(set(q['year'] for q in group if q['status']=='ready' and q['year']))})
+        ready_qs = [q for q in group if q['status']=='ready']
+        subjects.append({'name':name,'ready':len(ready_qs),'pending':len(group)-len(ready_qs),
+                         'concepts':sorted(set(q['concept'] for q in ready_qs)),
+                         'units':[u for u in units if u['subject']==name],
+                         'unclassified':sum(q['source_id'] not in classified for q in ready_qs),
+                         'semesters':sorted(set(q['semester'] for q in ready_qs if q['semester'])),
+                         'exams':sorted(set(q['exam'] for q in ready_qs if q['exam'])),
+                         'years':sorted(set(q['year'] for q in ready_qs if q['year']))})
     return {'subjects':subjects,'years':[112,113,114]}
 
 
 @app.get('/study/api/questions')
-def questions(response: Response, subject: str = '', concept: str = '', year: int = 0, exam: int = 0, semester: int = Query(default=0,ge=0,le=2), offset: int = Query(default=0,ge=0), limit: int = Query(default=100,ge=1,le=200), uid=Depends(user)):
+def questions(response: Response, subject: str = '', concept: str = '', unit_id: int = Query(default=0,ge=0), year: int = 0, exam: int = 0, semester: int = Query(default=0,ge=0,le=2), offset: int = Query(default=0,ge=0), limit: int = Query(default=100,ge=1,le=200), uid=Depends(user)):
     with db() as c:
         qs = [unpack(r) for r in c.execute("SELECT * FROM question_versions WHERE active=1 AND status='ready'")]
-    filtered=[q for q in qs if (not subject or q['subject']==subject) and (not concept or q['concept']==concept) and (not year or q['year']==year) and (not exam or q['exam']==exam) and (not semester or q['semester']==semester)]
+        selected_sources = selected_unit_sources(c, unit_id, subject)
+    filtered=[q for q in qs if (selected_sources is None or q['source_id'] in selected_sources) and (not subject or q['subject']==subject) and (not concept or q['concept']==concept) and (not year or q['year']==year) and (not exam or q['exam']==exam) and (not semester or q['semester']==semester)]
     response.headers['X-Total-Count']=str(len(filtered))
     response.headers['X-Next-Offset']=str(offset+limit) if offset+limit<len(filtered) else ''
     return [public(q) for q in filtered[offset:offset+limit]]
 
 
+def selected_unit_sources(c, unit_id, subject):
+    try:
+        return unit_sources(c, unit_id, subject)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 class NewSession(BaseModel):
     subject: Literal['國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','地理','公民','APCS'] = '數學 A'
     concept: str = Field(default='', max_length=200)
+    unit_id: int = Field(default=0, ge=0)
     year: int = 0
     exam: Literal[0,1,2,3] = 0
     semester: Literal[0,1,2] = 0
@@ -389,7 +404,8 @@ def new_session(body: NewSession, uid=Depends(user)):
                 if len(choices) < 2:
                     return False
             return True
-        qs=[q for q in qs if is_stable(q) and q['subject']==body.subject and (not body.concept or q['concept']==body.concept) and (not body.year or q['year']==body.year) and (not body.exam or q['exam']==body.exam) and (not body.semester or q['semester']==body.semester)]
+        selected_sources = selected_unit_sources(c, body.unit_id, body.subject)
+        qs=[q for q in qs if (selected_sources is None or q['source_id'] in selected_sources) and is_stable(q) and q['subject']==body.subject and (not body.concept or q['concept']==body.concept) and (not body.year or q['year']==body.year) and (not body.exam or q['exam']==body.exam) and (not body.semester or q['semester']==body.semester)]
         def rank(q):
             r=latest.get(q['source_id'])
             if not r: return (0,0,q['source_id'])

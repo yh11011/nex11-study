@@ -139,6 +139,8 @@ type Catalog = {
     ready: number;
     pending: number;
     concepts: string[];
+    units: { id: number; name: string; ready: number }[];
+    unclassified: number;
     exams: number[];
     semesters: number[];
     years: number[];
@@ -702,7 +704,8 @@ function Practice({
       decodeURIComponent(route.split("/")[1] || "數學 A"),
     ),
     [concept, setConcept] = useState(""),
-    [selection, setSelection] = useState<"exam" | "concept">("exam"),
+    [selection, setSelection] = useState<"exam" | "concept" | "unit">("exam"),
+    [unitId, setUnitId] = useState(""),
     [exam, setExam] = useState(""),
     [semester, setSemester] = useState(""),
     [year, setYear] = useState(""),
@@ -712,6 +715,7 @@ function Practice({
   useEffect(() => {
     setSubject(decodeURIComponent(route.split("/")[1] || "數學 A"));
     setSemester("");
+    setUnitId("");
     const routeConcept = decodeURIComponent(route.split("/")[2] || "");
     setConcept(routeConcept);
     setSelection(routeConcept || route.split("/")[1] === "APCS" ? "concept" : "exam");
@@ -728,6 +732,7 @@ function Practice({
         body: JSON.stringify({
           subject,
           concept: selection === "concept" ? concept : "",
+          unit_id: selection === "unit" ? Number(unitId) : 0,
           exam: !isApcs && selection === "exam" ? Number(selectedExam) : 0,
           year: Number(year),
           semester: isApcs ? 0 : Number(semester),
@@ -760,7 +765,7 @@ function Practice({
         {!isApcs && <p><a href="#term">閱讀全部段考原卷與逐題索引 →</a></p>}
         <label className="practice-subject-select">選擇科目
           <select aria-label="選擇科目" value={subject} onChange={(e) => {
-            setSubject(e.target.value); setConcept(""); setExam(""); setSemester(""); setYear("");
+            setSubject(e.target.value); setConcept(""); setUnitId(""); setExam(""); setSemester(""); setYear("");
             setSelection(e.target.value === "APCS" ? "concept" : "exam");
           }}>
             {catalog?.subjects.filter(s => decodeURIComponent(route.split("/")[1] || "") === "APCS" ? s.name === "APCS" : s.name !== "APCS").map(s =>
@@ -770,10 +775,11 @@ function Practice({
         </label>
         {!isApcs && <label className="practice-method-select">選題方式
           <select aria-label="選題方式" value={selection} onChange={e => {
-            const next = e.target.value as "exam" | "concept";
-            setSelection(next); setConcept(""); setExam("");
+            const next = e.target.value as "exam" | "concept" | "unit";
+            setSelection(next); setConcept(""); setUnitId(""); setExam("");
           }}>
             <option value="exam">依第幾次段考</option>
+            <option value="unit">依課文／單元</option>
             <option value="concept">依知識點</option>
           </select>
         </label>}
@@ -788,6 +794,12 @@ function Practice({
             <select aria-label="段考次別" value={selectedExam} onChange={e => setExam(e.target.value)}>
               <option value="">所有已收錄段考</option>
               {(subjectInfo?.exams || []).map(n => <option key={n} value={n}>第 {n} 次段考</option>)}
+            </select>
+          </label> : !isApcs && selection === "unit" ? <label>
+            {subject === "國語文" ? "課文／單元" : "單元"}
+            <select aria-label="課文／單元" value={unitId} onChange={e => setUnitId(e.target.value)}>
+              <option value="">全部課文／單元（含待分類）</option>
+              {(subjectInfo?.units || []).map(u => <option key={u.id} value={u.id}>{u.name} · {u.ready} 題</option>)}
             </select>
           </label> : <label>
             知識點
@@ -818,6 +830,7 @@ function Practice({
             </select>
           </label>
         </div>
+        {!isApcs && selection === "unit" && <p className="muted">依文章與學習內容分類，同一題可屬於多個單元。{subjectInfo?.unclassified ? `另有 ${subjectInfo.unclassified} 題待分類，可選全部或使用其他選題方式。` : ""}</p>}
         <label>這次練習幾題？</label>
         <div className="count-options">
           {[5, 10, 20].map((n) => (

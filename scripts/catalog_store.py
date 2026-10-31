@@ -9,6 +9,7 @@ import re
 import time
 from scripts.audit_question_db import audit_question
 from scripts.question_quality import quality_problem
+from curriculum_units import sync_units
 
 
 def extract_difficulty_number(diff_str: str) -> str:
@@ -95,3 +96,5 @@ def import_catalog_into(c, catalog):
             json.dumps(q.get('images', []), ensure_ascii=False), q.get('source', ''), version, now, now
         ))
 
+
+    sync_units(c, catalog['questions'])

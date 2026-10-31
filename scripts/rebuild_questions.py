@@ -174,7 +174,8 @@ def verify_seal(root,stage):
 def preserve_history(conn,backup):
     conn.execute('ATTACH DATABASE ? AS prior',(str(backup),))
     for name, in conn.execute("select name from prior.sqlite_master where type='table'").fetchall():
-        if name in ('questions','question_versions','sqlite_sequence'):continue
+        # Curriculum links are regenerated catalog metadata, not user work.
+        if name in ('questions','question_versions','curriculum_units','question_units','sqlite_sequence'):continue
         quoted='"'+name.replace('"','""')+'"'
         for first,second in (('main','prior'),('prior','main')):
             if conn.execute(f'SELECT * FROM {first}.{quoted} EXCEPT SELECT * FROM {second}.{quoted} LIMIT 1').fetchone():

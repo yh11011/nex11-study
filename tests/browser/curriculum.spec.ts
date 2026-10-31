@@ -1,0 +1,37 @@
+import {test, expect} from '@playwright/test';
+
+test('article and unit selection filters practice and clears on subject change', async ({page}) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/study/');
+  await page.getByLabel('帳號或 Email').fill('curriculum-student');
+  await page.getByLabel('密碼', {exact:true}).fill('study-test-password');
+  await page.getByRole('button', {name:'進入 Study', exact:true}).click();
+  await expect(page.getByRole('heading', {name:'今天，往前一點點。'})).toBeVisible();
+  await page.goto('/study/#practice');
+  await page.getByLabel('選擇科目').selectOption('國語文');
+  await page.getByLabel('選題方式').selectOption('unit');
+  const select = page.getByLabel('課文／單元', {exact:true});
+  await expect(select.locator('option').filter({hasText:'出師表'})).toHaveCount(1);
+  await select.selectOption('1005');
+  await expect(page.getByLabel('段考次別')).toHaveCount(0);
+  await page.screenshot({path:'test-results/curriculum-articles-desktop.png', fullPage:true});
+  const request = page.waitForRequest(r => r.url().endsWith('/study/api/sessions') && r.method()==='POST');
+  await page.getByRole('button', {name:'開始練習', exact:true}).click();
+  expect((await request).postDataJSON()).toMatchObject({subject:'國語文', unit_id:1005, exam:0, concept:''});
+  await expect(page.locator('.question-panel')).toBeVisible();
+  await expect(page.getByRole('heading', {name:'國語文練習'})).toBeVisible();
+  await page.goto('/study/#practice');
+  await page.getByLabel('選題方式').selectOption('unit');
+  await select.selectOption('3002');
+  await page.getByLabel('選擇科目').selectOption('物理');
+  await expect(page.getByLabel('選題方式')).toHaveValue('exam');
+  await page.getByLabel('選題方式').selectOption('unit');
+  await expect(select).toHaveValue('');
+  await expect(select.locator('option[value="3002"]')).toHaveCount(0);
+  await page.setViewportSize({width:390, height:844});
+  await select.selectOption('4002');
+  await page.screenshot({path:'test-results/curriculum-units-mobile.png', fullPage:true});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+  expect(errors).toEqual([]);
+});

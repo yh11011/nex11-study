@@ -11,6 +11,7 @@
 | 筆記 | `notes.py` | `notes_vault.py`、`src/Notes.tsx`、`src/notes.css`、`tests/test_notes.py` | tests/test_notes.py；tests/browser/notes.spec.ts |
 | CTF 主線、提示、補強與本機 sandbox | `ctf_path.py`、`ctf_learning.py` | `ctf_education.py`（自有教材）、`ctf_readiness.py`、`ctf_runtime.py`、`sandbox/run_verified.py`、`library.py`、`src/CtfLearningPath.tsx`、`src/CtfWorkspace.tsx`（共用作答、Flag、筆記與離開保護）、`src/CtfLearningTools.tsx`（環境與提示）、`src/ctf.css`（響應式工作區）；規格見 `docs/CTF_LEARNING_PATH.md` | tests/test_ctf_learning.py、tests/test_ctf_path_acceptance.py；tests/browser/ctf-path.spec.ts；scripts/audit_ctf_path.py |
 | CTF 分類題庫與原題匯入 | `ctf_series.py` | `src/CtfSeries.tsx`、`scripts/import_ctf.py`、`scripts/prepare_ctf_path.py`（保留原題的主線 overlay）、`tests/test_ctf_series.py` | tests/test_ctf_series.py |
+| 課文／內容單元分類與篩選 | `curriculum_units.py` | `scripts/classify_curriculum.py`（私人覆蓋報告與僅分類套用）、`scripts/catalog_store.py`（重建同步）、`docs/CURRICULUM_UNITS.md`、`src/main.tsx` | tests/test_curriculum_units.py；tests/browser/curriculum.spec.ts |
 | 題庫匯入及重建 | `scripts/build_bank.py` | `scripts/rebuild_questions.sh`、`scripts/rebuild_questions.py`（隔離候選與驗證發布）、`scripts/build_question_candidate.sh`（僅候選內執行）、`scripts/catalog_store.py`（保留歷史的交易匯入）、`scripts/file_publication.py`（檔案發布與中斷恢復）、`scripts/import_pdf_questions.py`（經核對 PDF 題號、待校對匯入與完整性閘門）、`tests/test_question_import_safety.py`、`tests/test_pdf_question_import.py` | 題目結構與匯入安全測試 |
 | 學測擷取及完整原卷資料驗證 | `scripts/extract_all_gsat.py` | `scripts/material_inventory.py`（綁定題庫快照的缺件清單與原卷答案標示）、`scripts/audit_exam_materials.py`、`scripts/build_exam_materials.py`、`tests/test_exam_materials.py` | 私人候選資料的雜湊、頁數、題號與權限檢查 |
 | 題目校對及改編匯入 | `scripts/apply_question_reviews.py`（從來源範圍重現已核對附圖） | `scripts/question_quality.py`（內容指紋）、`scripts/repair_question_materials.py`（來源裁切與已填解答遮除）、`scripts/pdf_review_text.py`（基線選取已核對 PDF 文字）、`scripts/visual_materials.py`（原卷附圖恢復與雜湊閘門）、`scripts/apply_answer_evidence.py`（只修來源可核對的答案）、`scripts/audit_question_db.py`、私人校對紀錄 `data/private/` | tests/test_question_quality.py；tests/test_authored_answers.py |
@@ -30,6 +31,7 @@
 
 每輪修改後核對並新增一筆，最多 20 筆，最新在前；純討論與唯讀查詢不新增。
 
+- 2026-10-31：新增獨立課文／單元編號與多對多題目關聯、內容分類稽核及練習篩選；重建同步分類，保留題目版本、原卷與選題排序及作答紀錄。
 - 2026-10-25：新增機車筆試 50 題診斷、50 題依弱點補強及 10 題追加練習，沿用草稿、交卷與圖片保護；官方原題與附圖留私人資料，段考重建保留機車題庫。
 - 2026-10-22：主線與分類題庫共用 CTF 作答工作區，題目／Flag 雙欄與手機單欄、操作回饋及重試、收合提示與筆記、草稿離開保護；沿用既有 API 與隔離 sandbox。
 - 2026-10-21：新增同快照素材缺件清單與發布驗證，已停用聽力仍列缺音檔；原卷答案區分未附／待核對／來源附答案，補匯同步清冊。既有原卷 API 與閱讀介面沿用；修正 notes_vault.py 背景索引快速完成時的輪詢競態。
@@ -49,4 +51,3 @@
 - 2026-10-07：答題頁面新增題目問題回饋功能；支援於作答中及自評結果區直接回報題目出錯、選項、答案、詳解或排版異常，提供浮層回饋介面、歷史提報檢視，不中斷做題草稿與計時。
 - 2026-10-07：新增訪客登入功能；提供免帳號直接體驗題庫練習、提交答題與學習分析，支援獨立訪客 session/草稿隔離、訪客 JWT 簽發及訪客模式狀態標示。
 - 2026-10-07：強化題庫穩定度與零缺漏防護；修復緊湊／行內／數字選項解析與非選題題型判定，加入題幹與選項結構稽核閘門，確保上線服務試題 100% 具備有效題幹與完整選項。
-- 2026-10-07：題庫資料結構重構為獨立欄位（題目類型、題幹、選項A~E五欄位、答案、詳解、純數字難度），答題頁面加大文字字體、難度採純數字顯示、各選項欄位內容直接呈現。
