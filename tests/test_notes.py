@@ -239,3 +239,37 @@ def test_fast_index_update_keeps_polling_until_response_contains_new_cache(tmp_p
     assert first['indexing'] and first['records']==[]
     second=vault.public_snapshot()
     assert not second['indexing'] and second['records']==result['records']
+
+def test_unlinked_mentions_skip_links_code_metadata_and_keep_utf16_offsets():
+    from notes_vault import unlinked_mentions
+    source = '---\ntitle: RSA\n---\n# Source\n😀 RSA 與 RSACrypto\n`RSA`\n```\nRSA\n```\n[別名](RSA.md)\n[[RSA|別名]]\nhttps://example.com/RSA\n'
+    rows = enrich([
+        {'name': 'RSA.md', 'content': properties('# RSA', {'study_id': ID_A}), 'sha': 'a' * 40},
+        {'name': 'source.md', 'content': source, 'sha': 'b' * 40},
+        {'name': 'linked.md', 'content': 'RSA [[id:' + ID_A + '|RSA]]', 'sha': 'c' * 40},
+        {'name': 'Study-Trash/deleted.md', 'content': 'RSA', 'sha': 'd' * 40},
+    ])
+    # Plain occurrences remain discoverable even if another occurrence is linked.
+    result = unlinked_mentions(rows, rows[0])
+    assert result['total'] == 2
+    assert {m['name'] for m in result['mentions']} == {'source.md', 'linked.md'}
+    mention = result['mentions'][0]
+    assert mention['text'] == 'RSA' and mention['before'] == '😀 '
+    assert source.encode('utf-16-le')[mention['start'] * 2:mention['end'] * 2].decode('utf-16-le') == 'RSA'
+    rows[1]['content'] = 'RSA\n' * 60
+    result = unlinked_mentions(rows, rows[0], limit=3)
+    assert result['total'] == 61 and len(result['mentions']) == 3
+
+
+def test_mentions_api_owner_scope_and_read_only(notes_config):
+    c = notes_config
+    c.remote.files = {'notes/RSA.md': '# RSA', 'notes/來源.md': '# Source\n😀 RSA 的用途'}
+    endpoint = '/study/api/notes/mentions?path=notes/RSA.md'
+    assert c.get(endpoint).status_code == 401
+    assert c.get(endpoint, headers=auth('2')).status_code == 403
+    result = c.get(endpoint, headers=auth('1'))
+    assert result.status_code == 200
+    assert result.json()['total'] == 1
+    assert result.json()['mentions'][0]['name'] == 'notes/來源.md'
+    assert all(method == 'GET' for _, method, _ in c.remote.calls)
+    assert c.get('/study/api/notes/mentions?path=missing.md', headers=auth('1')).status_code == 404

@@ -170,6 +170,49 @@ def enrich(records):
                 dest['backlinks'].append({'name': r['name'], 'id': r['id'], 'title': r['title']})
     return records
 
+
+def unlinked_mentions(records, target, limit=50):
+    """Match plain title/stem occurrences outside code, metadata and links."""
+    names = sorted({target.get('title', ''), PurePosixPath(target['name']).stem}, key=len, reverse=True)
+    names = [name for name in names if name.strip() and len(name) <= 220]
+    if not names:
+        return {'mentions': [], 'total': 0}
+    pattern = re.compile('|'.join(re.escape(name) for name in names), re.I)
+    results, total = [], 0
+    for source in records:
+        if source['name'] == target['name'] or source['name'].startswith(TRASH + '/') or source.get('error'):
+            continue
+        try:
+            _, body, match = frontmatter(source['content'])
+        except ValueError:
+            continue
+        offset = match.end() if match else 0
+        visible = visible_text(body)
+        mask = lambda m: ''.join('\n' if c == '\n' else ' ' for c in m.group())
+        visible = LINK.sub(mask, visible)
+        visible = re.sub(r'<[^>]*>|https?://[^\s<>]+', mask, visible)
+        for found in pattern.finditer(visible):
+            # Avoid RSA matching RSACrypto; CJK titles remain discoverable in prose.
+            start, end = found.span()
+            word = lambda c: c.isascii() and (c.isalnum() or c == '_')
+            if (word(found[0][0]) and start and word(visible[start - 1])) or (word(found[0][-1]) and end < len(visible) and word(visible[end])):
+                continue
+            total += 1
+            if len(results) >= limit:
+                continue
+            absolute_start, absolute_end = offset + start, offset + end
+            results.append({
+                'name': source['name'], 'title': source['title'], 'sha': source['sha'],
+                'text': body[start:end],
+                'before': body[max(body.rfind('\n', 0, start) + 1, start - 70):start],
+                'after': body[end:min(body.find('\n', end) if '\n' in body[end:] else len(body), end + 70)],
+                # Browser selection offsets count UTF-16 units, not Python code points.
+                'start': len(source['content'][:absolute_start].encode('utf-16-le')) // 2,
+                'end': len(source['content'][:absolute_end].encode('utf-16-le')) // 2,
+            })
+    return {'mentions': results, 'total': total}
+
+
 class Vault:
     def __init__(self, root, cfg, github):
         self.cfg, self.github = cfg, github

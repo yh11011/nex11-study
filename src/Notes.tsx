@@ -23,6 +23,8 @@ type Note = {
   error?: string;
   match?: boolean;
 };
+type Mention = { name: string; title: string; sha: string; text: string; before: string; after: string; start: number; end: number };
+type RevealMention = Mention & { request: number; target: Note };
 type Index = {
   head: string;
   files: Note[];
@@ -267,6 +269,19 @@ export function Notes({
       return { note: n, reasons };
     }).filter(r => r.reasons.length).sort((a, b) => b.reasons.length - a.reasons.length || a.note.name.localeCompare(b.note.name)).slice(0, 10);
   }, [files, selectedNote]);
+  const [mentions, setMentions] = useState<{ mentions: Mention[]; total: number; stale?: boolean } | null>(null);
+  const [mentionError, setMentionError] = useState("");
+  const [revealMention, setRevealMention] = useState<RevealMention | null>(null);
+  useEffect(() => {
+    let active = true;
+    setMentions(null); setMentionError("");
+    if (selectedNote && selectedNote.sha !== null) {
+      api("/notes/mentions?path=" + enc(selectedNote.name)).then(result => {
+        if (active) setMentions(result);
+      }).catch(e => { if (active) setMentionError((e as Error).message); });
+    }
+    return () => { active = false; };
+  }, [selectedNote?.name, selectedNote?.sha, index.head]);
   const switchTrigger = useRef<HTMLButtonElement>(null);
   const switchOrigin = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -915,6 +930,7 @@ export function Notes({
                         >
                           <NoteEditor
                             initial={tab}
+                            reveal={revealMention}
                             uid={uid}
                             api={api}
                             files={files}
@@ -1047,6 +1063,23 @@ export function Notes({
                   {l.status !== "resolved" ? " · 未解析" : ""}
                 </button>
               ))}
+              <section aria-label="未連結提及">
+                <h3>未連結提及{mentions ? `（${mentions.total}）` : ""}</h3>
+                <p className="vault-muted">其他筆記提到此標題或檔名，但該處文字尚未建立連結。程式碼與既有連結不列入。</p>
+                {mentionError ? <p role="alert">{mentionError}</p> : !mentions ? <p className="vault-muted">{selectedNote.sha === null ? "同步後即可探索提及。" : "正在尋找提及…"}</p> : <>
+                  {mentions.stale && <p className="vault-muted">目前顯示上次同步的提及。</p>}
+                  {mentions.mentions.map((m, i) => <div className="vault-mention" key={m.name + ":" + m.start}>
+                    <strong>{m.title}</strong><small>{m.name}</small>
+                    <p>{m.before}<mark>{m.text}</mark>{m.after}</p>
+                    <button onClick={async () => {
+                      const note = files.find(n => n.name === m.name);
+                      if (note) { await open(note); setRevealMention({ ...m, request: Date.now() + i, target: selectedNote }); }
+                    }}>{editor ? "開啟並選取提及" : "閱讀來源筆記"}</button>
+                  </div>)}
+                  {!mentions.total && <p className="vault-muted">沒有找到未連結提及。</p>}
+                  {mentions.total > mentions.mentions.length && <p className="vault-muted">顯示前 {mentions.mentions.length} 處提及，可透過全文搜尋繼續整理。</p>}
+                </>}
+              </section>
               <section aria-label="探索相關筆記">
                 <h3>探索相關筆記</h3>
                 <p className="vault-muted">依共同標籤、分類與對外連結，找出尚未連結的筆記。</p>
@@ -1511,6 +1544,7 @@ function NoteEditor({
   files,
   open,
   saved,
+  reveal,
 }: {
   initial: Note;
   uid: string;
@@ -1518,6 +1552,7 @@ function NoteEditor({
   files: Note[];
   open: (n: Note) => void;
   saved: (n: Note) => Promise<void>;
+  reveal: RevealMention | null;
 }) {
   const key = "study-note:" + uid + ":" + identity(initial),
     legacy = "study-note:" + uid + ":" + initial.name;
@@ -1549,12 +1584,48 @@ function NoteEditor({
     [linkSearch, setLinkSearch] = useState(""),
     [picker, setPicker] = useState(false),
     [source, setSource] = useState(false);
+  const [inlineLink, setInlineLink] = useState<{ start: number; end: number; query: string } | null>(null);
+  const [inlineIndex, setInlineIndex] = useState(0);
+  const dismissedLink = useRef("");
+  const inlineResults = inlineLink ? files.filter(n => n.id && !n.error && !trash(n) &&
+    (n.name + " " + label(n)).toLocaleLowerCase().includes(inlineLink.query.toLocaleLowerCase())).slice(0, 12) : [];
+  function detectLink(area: HTMLTextAreaElement) {
+    const signature = area.value + ":" + area.selectionStart + ":" + area.selectionEnd;
+    if (dismissedLink.current === signature) return;
+    dismissedLink.current = "";
+    if (area.selectionStart !== area.selectionEnd) { setInlineLink(null); return; }
+    const end = area.selectionStart;
+    const prefix = area.value.slice(0, end);
+    const match = prefix.match(/\[\[([^\[\]\n|]*)$/);
+    if (!match || (source && end - match[0].length < text.length - body(text).length)) { setInlineLink(null); return; }
+    const next = { start: end - match[0].length, end: end + (area.value.slice(end, end + 2) === "]]" ? 2 : 0), query: match[1] };
+    if (!inlineLink || inlineLink.start !== next.start || inlineLink.end !== next.end || inlineLink.query !== next.query) setInlineIndex(0);
+    setInlineLink(next);
+  }
   const latest = useRef(text);
   latest.current = text;
   const saving = useRef(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const alive = useRef(true);
   const dirty = text !== base || sha === null;
+  const revealedRequest = useRef<number | null>(null);
+  useEffect(() => {
+    if (!reveal || reveal.name !== initial.name || revealedRequest.current === reveal.request) return;
+    if (text !== initial.content || sha !== reveal.sha) {
+      revealedRequest.current = reveal.request;
+      setStatus("這篇筆記有草稿或版本已更新，請搜尋提及文字後再建立連結；草稿已保留。");
+      return;
+    }
+    if (preview || !source) { setPreview(false); setSource(true); return; }
+    revealedRequest.current = reveal.request;
+    requestAnimationFrame(() => {
+      const area = textarea.current;
+      area?.focus(); area?.setSelectionRange(reveal.start, reveal.end);
+      if (area) area.scrollTop = area.value.slice(0, reveal.start).split("\n").length * 25;
+    });
+    setStatus("已選取提及文字，可用「插入筆記連結」替換為固定 ID 連結。");
+  }, [reveal?.request, source, preview]);
+
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -1681,22 +1752,23 @@ function NoteEditor({
     setText((source ? "" : text.slice(0, text.length - body(text).length)) + next);
     requestAnimationFrame(() => { area.focus(); area.setSelectionRange(start + marker.length, end + marker.length); });
   }
-  function insert(n: Note) {
+  function insert(n: Note, completion = false, alias = label(n)) {
     if (!n.id) return;
     const area = textarea.current;
     const prefixLength = text.length - body(text).length;
     const offset = source ? 0 : prefixLength;
     const start = Math.max(
       prefixLength,
-      (area?.selectionStart ?? body(text).length) + offset,
+      (completion && inlineLink ? inlineLink.start : area?.selectionStart ?? body(text).length) + offset,
     );
     const end = Math.max(
       start,
-      (area?.selectionEnd ?? body(text).length) + offset,
+      (completion && inlineLink ? inlineLink.end : area?.selectionEnd ?? body(text).length) + offset,
     );
-    const link = `[[id:${n.id}|${label(n).replace(/[|\]]/g, "")}]]`;
+    const link = `[[id:${n.id}|${alias.replace(/[|\]]/g, "")}]]`;
     setText(text.slice(0, start) + link + text.slice(end));
     setPicker(false);
+    setInlineLink(null);
     requestAnimationFrame(() => {
       area?.focus();
       area?.setSelectionRange(
@@ -1713,6 +1785,14 @@ function NoteEditor({
     }}>
       <p role="status">{status}</p>
       <div className="vault-actions">
+        {reveal?.name === initial.name && reveal.target.id && <button
+          disabled={text !== initial.content || sha !== reveal.sha || !source || preview}
+          onClick={() => {
+            const area = textarea.current;
+            if (!area || text !== initial.content || sha !== reveal.sha) return;
+            area.setSelectionRange(reveal.start, reveal.end);
+            insert(reveal.target, false, reveal.text);
+          }}>將提及連結至 {label(reveal.target)}</button>}
         {!preview && <>
           <button title="Ctrl/⌘ B" onClick={() => formatSelection("**")}>粗體</button>
           <button title="Ctrl/⌘ I" onClick={() => formatSelection("*")}>斜體</button>
@@ -1757,6 +1837,16 @@ function NoteEditor({
             ))}
         </div>
       )}
+      {!preview && inlineLink && <div className="vault-inline-links">
+        <small>連結筆記 · ↑ ↓ 選擇 · Enter 插入 · Esc 關閉</small>
+        <div role="listbox" id={"inline-links-" + identity(initial)} aria-label="行內連結建議">
+          {inlineResults.map((n, i) => <div role="option" key={identity(n)} id={"inline-link-" + identity(initial) + "-" + i}
+            aria-selected={inlineIndex === i} onMouseDown={e => e.preventDefault()} onClick={() => insert(n, true)}>
+            <strong>{label(n)}</strong><small>{n.name}</small>
+          </div>)}
+        </div>
+        {!inlineResults.length && <p>沒有符合的固定 ID 筆記，可用新增筆記或固定 ID 導入後再連結。</p>}
+      </div>}
       {preview ? (
         <Reader note={initial} files={files} open={open} text={text} />
       ) : (
@@ -1767,16 +1857,35 @@ function NoteEditor({
           aria-label="Markdown 筆記內容"
           value={source ? text : body(text)}
           maxLength={200000}
-          onChange={(e) =>
+          aria-autocomplete="list"
+          aria-controls={inlineLink ? "inline-links-" + identity(initial) : undefined}
+          aria-activedescendant={inlineLink && inlineResults[inlineIndex] ? "inline-link-" + identity(initial) + "-" + inlineIndex : undefined}
+          onSelect={e => detectLink(e.currentTarget)}
+          onChange={(e) => {
             setText(
               source
                 ? e.target.value
                 : text.slice(0, text.length - body(text).length) +
                     e.target.value,
-            )
-          }
+            );
+            detectLink(e.currentTarget);
+          }}
           spellCheck={false}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (inlineLink && ["Escape", "ArrowDown", "ArrowUp", "Enter"].includes(e.key)) {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                dismissedLink.current = e.currentTarget.value + ":" + e.currentTarget.selectionStart + ":" + e.currentTarget.selectionEnd;
+                setInlineLink(null); return;
+              }
+              if (inlineResults.length) {
+                e.preventDefault();
+                if (e.key === "Enter") insert(inlineResults[inlineIndex], true);
+                else setInlineIndex(i => (i + (e.key === "ArrowDown" ? 1 : -1) + inlineResults.length) % inlineResults.length);
+                return;
+              }
+            }
             if ((e.ctrlKey || e.metaKey) && ["b", "i"].includes(e.key.toLowerCase())) {
               e.preventDefault(); formatSelection(e.key.toLowerCase() === "b" ? "**" : "*");
             }

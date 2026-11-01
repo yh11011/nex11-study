@@ -1,7 +1,7 @@
 import { test, expect, Page } from "@playwright/test";
 const A = "11111111-1111-4111-8111-111111111111",
   B = "22222222-2222-4222-8222-222222222222";
-async function setup(page: Page, related = false) {
+async function setup(page: Page, related = false, withMentions = false) {
   let rows: any[] = [
     {
       name: "學習/RSA.md",
@@ -32,10 +32,20 @@ async function setup(page: Page, related = false) {
   ];
   if (related) rows.push({ name: "整理/模運算.md", id: "33333333-3333-4333-8333-333333333333",
     title: "模運算", content: "# 模運算", sha: "f".repeat(40), tags: ["crypto"], categories: ["密碼學"], links: [], backlinks: [] });
+  if (withMentions) rows.push({ name: "整理/來源.md", id: "44444444-4444-4444-8444-444444444444",
+    title: "來源", content: "---\nstudy_id: 44444444-4444-4444-8444-444444444444\n---\n# 來源\n😀 RSA 的應用", sha: "f".repeat(40), tags: [], categories: [], links: [], backlinks: [] });
   await page.route("**/study/api/notes/**", async (route) => {
     const url = new URL(route.request().url()),
       path = decodeURIComponent(url.pathname.slice("/study/api/notes/".length));
     const method = route.request().method();
+    if (path === "mentions") {
+      const source = rows.find(n => n.name === "整理/來源.md");
+      const start = source?.content.indexOf("RSA") ?? -1;
+      await route.fulfill({ json: withMentions && url.searchParams.get("path") === "學習/RSA.md" ? {
+        total: 1, mentions: [{ name: source.name, title: source.title, sha: source.sha, text: "RSA", before: "😀 ", after: " 的應用", start, end: start + 3 }],
+      } : { total: 0, mentions: [] } });
+      return;
+    }
     if (path === "index") {
       const q = url.searchParams.get("q") || "";
       await route.fulfill({
@@ -289,4 +299,59 @@ test("related notes explain shared properties and open unlinked knowledge", asyn
   await expect(related.getByRole("button")).toHaveCount(1);
   await related.getByRole("button", { name: /模運算/ }).click();
   await expect(page.getByLabel("Markdown 筆記內容").filter({ visible: true })).toHaveValue("# 模運算");
+});
+
+test("typing wiki links completes stable IDs with keyboard and preserves trailing text", async ({ page }) => {
+  await setup(page);
+  await page.goto("/study/editor/?note=" + A);
+  const editor = page.getByLabel("Markdown 筆記內容");
+  await expect(editor).toHaveValue(/RSA/);
+  await editor.fill("");
+  await editor.pressSequentially("[[");
+  await expect(page.getByRole("listbox", { name: "行內連結建議" })).toBeVisible();
+  await editor.press("ArrowDown");
+  await editor.press("Enter");
+  await expect(editor).toHaveValue(`[[id:${B}|質數]]`);
+  await editor.fill("前文 [[質數]] 後文");
+  await editor.press("End");
+  for (let i = 0; i < 5; i++) await editor.press("ArrowLeft");
+  await expect(page.getByRole("listbox", { name: "行內連結建議" })).toBeVisible();
+  await editor.press("Enter");
+  await expect(editor).toHaveValue(`前文 [[id:${B}|質數]] 後文`);
+  await editor.fill("[[不存在");
+  await expect(page.getByText("沒有符合的固定 ID 筆記", { exact: false })).toBeVisible();
+  await editor.press("Escape");
+  await expect(page.getByRole("listbox", { name: "行內連結建議" })).toHaveCount(0);
+  await expect(editor).toHaveValue("[[不存在");
+});
+
+test("unlinked mentions open and select source text for stable linking", async ({ page }) => {
+  await setup(page, false, true);
+  await page.goto("/study/editor/?note=" + A);
+  const mentions = page.getByRole("region", { name: "未連結提及", exact: true });
+  await expect(mentions).toContainText("😀 RSA 的應用");
+  await mentions.getByRole("button", { name: "開啟並選取提及" }).click();
+  const editor = page.getByLabel("Markdown 筆記內容").filter({ visible: true });
+  await expect(editor).toHaveValue(/來源/);
+  await expect.poll(() => editor.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe("RSA");
+  await page.getByRole("button", { name: "將提及連結至 RSA", exact: true }).click();
+  expect(await editor.inputValue()).toContain(`😀 [[id:${A}|RSA]] 的應用`);
+});
+
+test("mobile mention navigation preserves an existing local draft", async ({ page }) => {
+  await setup(page, false, true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => localStorage.setItem("study-note:1:44444444-4444-4444-8444-444444444444", JSON.stringify({
+    content: "---\nstudy_id: 44444444-4444-4444-8444-444444444444\n---\n# 來源\n尚未同步的草稿", sha: "f".repeat(40),
+  })));
+  await page.goto("/study/editor/?note=" + A);
+  await page.getByRole("button", { name: "屬性與關聯" }).click();
+  const mentions = page.getByRole("region", { name: "未連結提及", exact: true });
+  await expect(mentions).toContainText("😀 RSA 的應用");
+  await page.screenshot({ path: "test-results/notes-mentions-mobile.png", fullPage: true });
+  await mentions.getByRole("button", { name: "開啟並選取提及" }).click();
+  const editor = page.getByLabel("Markdown 筆記內容").filter({ visible: true });
+  await expect(editor).toHaveValue(/尚未同步的草稿/);
+  await expect(page.getByRole("status").filter({ visible: true })).toContainText("有草稿或版本已更新");
+  await expect(page.getByRole("button", { name: "將提及連結至 RSA", exact: true })).toBeDisabled();
 });

@@ -444,3 +444,12 @@
 .vault-switch [role="option"] { padding: 10px; border-radius: 6px; cursor: pointer; }
 .vault-switch [aria-selected="true"] { background: #8883; }
 .vault-switch small { display: block; opacity: .7; overflow-wrap: anywhere; }
+
+.vault-mention { border-bottom: 1px solid var(--vault-line); padding: 12px 0; }
+.vault-mention small { display: block; color: var(--vault-muted); overflow-wrap: anywhere; }
+.vault-mention p { overflow-wrap: anywhere; white-space: pre-wrap; font-size: 13px; }
+.vault-inline-links { padding: 12px; border: 1px solid var(--vault-line); border-radius: 8px; margin: 12px 0; }
+.vault-inline-links [role="listbox"] { max-height: 220px; overflow: auto; }
+.vault-inline-links [role="option"] { padding: 8px; cursor: pointer; border-radius: 4px; }
+.vault-inline-links [aria-selected="true"] { background: #7964be22; }
+.vault-inline-links small { display: block; color: var(--vault-muted); }

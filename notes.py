@@ -79,6 +79,15 @@ def install(app, user, root):
         snap = vault(uid).public_snapshot(refresh)
         return {**{k: v for k, v in snap.items() if k not in ('records', 'paths')}, 'files': [{**r, 'content': '', 'match': not q or q.casefold() in (r['name'] + ' ' + r['content']).casefold()} for r in snap['records']]}
 
+    @app.get('/study/api/notes/mentions')
+    def mentions(path: str, uid=Depends(user)):
+        from notes_vault import unlinked_mentions
+        snap = vault(uid).snapshot()
+        target = record(snap, valid(path))
+        if target.get('error'):
+            raise HTTPException(422, target['error'])
+        return {**unlinked_mentions(snap['records'], target), 'stale': snap.get('stale', False)}
+
     @app.get('/study/api/notes/by-id/{note_id}')
     def by_id(note_id: str, uid=Depends(user)):
         rows = [r for r in vault(uid).snapshot()['records'] if r['id'] == note_id and not r['name'].startswith(TRASH + '/')]

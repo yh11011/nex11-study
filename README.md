@@ -80,6 +80,10 @@ API 測試使用臨時資料庫與測試金鑰。瀏覽器測試啟動 8161 隔�
 
 匯入腳本：`scripts/import_gsat.py`（需 requests / beautifulsoup4）、`scripts/import_ctf.py`（標準庫）。來源與清單保留於 `data/private`，不放 dist，也不提交版本控制。完整安全與授權判斷見 `docs/SOURCES_AND_RIGHTS.md`、`sandbox/README.md`。
 
+整理與連結探索：屬性與關聯面板依共同標籤、分類及對外連結推薦尚未連結的筆記，並顯示原因；「未連結提及」搜尋其他筆記正文中的標題／檔名，排除 YAML、程式碼、既有連結與垃圾桶，最多顯示 50 處。工作區可開啟並選取提及，再按「將提及連結至…」轉為固定 ID 連結；若已有草稿或來源版本改變，停用此操作並保留草稿。這些探索只讀取 Vault，同意轉換後才會透過既有自動同步儲存。
+
+編輯時輸入 `[[` 可搜尋標題／路徑，以 ↑ ↓ 選擇、Enter 插入、Esc 關閉；僅補全已有固定 ID 的有效筆記。`Ctrl/Cmd+O` 快速切換筆記，`Ctrl/Cmd+B`／`I` 加入粗體／斜體，`Ctrl/Cmd+E` 切換編輯／預覽。
+
 筆記後端使用既有 `gh` 系統授權；GitHub token 不傳給瀏覽器。repo / branch / owner 存於 `data/private/notes-config.json`，原 folder 設定保留但收錄範圍已擴為整個 Vault。非隱藏 `.md` 遞迴收錄，UTF-8 上限 200,000 bytes，排除 symlink 與保留目錄 `Study-Trash`。GitHub 截斷清單不更新索引；離線可看上次索引，不能寫入。
 
 索引及 Git bare 快取存於 `data/private/notes-index.json`、`data/private/notes-vault.git`；不檢出或執行 Vault 程式。Git 全歷史提供每篇最近提交時間，首次建立在背景進行，之後每 15 秒檢查遠端版本。前端只載入索引，正文按需讀取，全文搜尋在後端執行。關係圖用 Canvas，列表與遷移預覽分頁呈現。
@@ -94,6 +98,7 @@ API 測試使用臨時資料庫與測試金鑰。瀏覽器測試啟動 8161 隔�
 
 - `GET /study/api/notes`、`GET/PUT /study/api/notes/{path}`：相容檔案清單及安全子路徑讀寫，PUT 保留 SHA 衝突檢查。舊單層檔名仍對應原 folder；新工作區以 `vault_root=true` 明確指定根目錄語意。
 - `GET /study/api/notes/index?q=...&refresh=true`：metadata、圖關係、全文比對及背景更新狀態，無正文；`GET /study/api/notes/by-id/{id}`：ID 讀取。
+- `GET /study/api/notes/mentions?path=...`：未連結提及的正文摘錄、來源 SHA 及 UTF-16 定位範圍；只讀取擁有者的 Vault。
 - `PUT /study/api/notes/categories/{path}`：`{sha, values}`；`POST /study/api/notes/operation`：`{head, action, path, destination}`，action 為 move／delete／restore。
 - `POST /study/api/notes/migration/preview`：基準 commit、token 與變更摘要；`GET /study/api/notes/migration/diff?token=...&path=...`：單篇差異。
 - `POST /study/api/notes/migration/apply?background=true`：`{token}`；`GET /study/api/notes/migration/status?job=...`：進度及原／新 commit。
