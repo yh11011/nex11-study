@@ -1,7 +1,7 @@
 import { test, expect, Page } from "@playwright/test";
 const A = "11111111-1111-4111-8111-111111111111",
   B = "22222222-2222-4222-8222-222222222222";
-async function setup(page: Page) {
+async function setup(page: Page, related = false) {
   let rows: any[] = [
     {
       name: "學習/RSA.md",
@@ -30,6 +30,8 @@ async function setup(page: Page) {
       updated: "2026-10-03",
     },
   ];
+  if (related) rows.push({ name: "整理/模運算.md", id: "33333333-3333-4333-8333-333333333333",
+    title: "模運算", content: "# 模運算", sha: "f".repeat(40), tags: ["crypto"], categories: ["密碼學"], links: [], backlinks: [] });
   await page.route("**/study/api/notes/**", async (route) => {
     const url = new URL(route.request().url()),
       path = decodeURIComponent(url.pathname.slice("/study/api/notes/".length));
@@ -253,4 +255,38 @@ test("both tabs autosave even when the first is inactive", async ({ page }) => {
   await expect(page.locator(".vault-edit:visible textarea")).toHaveValue(
     /第一篇的新草稿/,
   );
+});
+
+test("keyboard switcher and formatting retain note identity and drafts", async ({ page }) => {
+  await setup(page);
+  await page.goto("/study/editor/?note=" + A);
+  const editor = page.getByLabel("Markdown 筆記內容");
+  await expect(editor).toHaveValue(/RSA/);
+  await editor.fill("草稿文字");
+  await editor.selectText();
+  await editor.press("Control+b");
+  await expect(editor).toHaveValue("**草稿文字**");
+  await editor.press("Control+e");
+  await expect(page.locator(".vault-markdown strong")).toHaveText("草稿文字");
+  await page.getByRole("button", { name: "編輯", exact: true }).click();
+  await editor.press("Control+o");
+  await page.getByLabel("快速尋找筆記").fill("質數");
+  await page.getByLabel("快速尋找筆記").press("Enter");
+  await expect(page.getByLabel("Markdown 筆記內容").filter({ visible: true })).toHaveValue(/素數內容/);
+  await page.keyboard.press("Control+o");
+  await page.getByLabel("快速尋找筆記").fill("RSA");
+  await page.getByLabel("快速尋找筆記").press("Enter");
+  await expect(page.getByLabel("Markdown 筆記內容").filter({ visible: true })).toHaveValue("**草稿文字**");
+  await page.screenshot({ path: "test-results/notes-keyboard.png", fullPage: true });
+});
+
+test("related notes explain shared properties and open unlinked knowledge", async ({ page }) => {
+  await setup(page, true);
+  await page.goto("/study/editor/?note=" + A);
+  const related = page.getByRole("region", { name: "探索相關筆記" });
+  await expect(related).toContainText("標籤 #crypto");
+  await expect(related).toContainText("分類「密碼學」");
+  await expect(related.getByRole("button")).toHaveCount(1);
+  await related.getByRole("button", { name: /模運算/ }).click();
+  await expect(page.getByLabel("Markdown 筆記內容").filter({ visible: true })).toHaveValue("# 模運算");
 });

@@ -246,6 +246,47 @@ export function Notes({
   const selectedNote =
     tabs.find((n) => identity(n) === selected) ||
     files.find((n) => identity(n) === selected);
+  const [switcher, setSwitcher] = useState(false);
+  const [switchQuery, setSwitchQuery] = useState("");
+  const [switchIndex, setSwitchIndex] = useState(0);
+  const switchResults = files.filter(n => !trash(n) && !n.error &&
+    (label(n) + " " + n.name).toLocaleLowerCase().includes(switchQuery.toLocaleLowerCase())).slice(0, 30);
+  const related = useMemo(() => {
+    if (!selectedNote) return [];
+    const current = files.find(n => n.name === selectedNote.name) || selectedNote;
+    const linked = new Set([current.name, ...(current.links || []).flatMap(l => l.name ? [l.name] : []),
+      ...(current.backlinks || []).map(l => l.name)]);
+    const neighbors = new Set((current.links || []).flatMap(l => l.name ? [l.name] : []));
+    return files.filter(n => !trash(n) && !n.error && !linked.has(n.name)).map(n => {
+      const reasons = [
+        ...(n.tags || []).filter(t => current.tags?.includes(t)).map(t => "標籤 #" + t),
+        ...(n.categories || []).filter(c => current.categories?.includes(c)).map(c => "分類「" + c + "」"),
+        ...Array.from(new Set((n.links || []).flatMap(l => l.name && neighbors.has(l.name) ? [l.name] : [])))
+          .map(name => "共同連結「" + label(files.find(f => f.name === name) || { name } as Note) + "」"),
+      ];
+      return { note: n, reasons };
+    }).filter(r => r.reasons.length).sort((a, b) => b.reasons.length - a.reasons.length || a.note.name.localeCompare(b.note.name)).slice(0, 10);
+  }, [files, selectedNote]);
+  const switchTrigger = useRef<HTMLButtonElement>(null);
+  const switchOrigin = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (switcher) document.getElementById(`note-switch-${switchIndex}`)?.scrollIntoView({ block: "nearest" });
+  }, [switcher, switchIndex]);
+  function closeSwitcher() {
+    setSwitcher(false);
+    requestAnimationFrame(() => (switchOrigin.current || switchTrigger.current)?.focus());
+  }
+  useEffect(() => {
+    const shortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        switchOrigin.current = document.activeElement as HTMLElement;
+        setSwitchQuery(""); setSwitchIndex(0); setSwitcher(true);
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
   async function load(refresh = false) {
     try {
       let data: Index = await api(
@@ -473,10 +514,36 @@ export function Notes({
     );
   return (
     <div className={"vault " + (editor ? "vault-editor" : "vault-viewer")}>
+      {switcher && <div className="vault-switch-backdrop" onClick={closeSwitcher}>
+        <div className="vault-switch" role="dialog" aria-modal="true" aria-label="快速切換筆記" onClick={e => e.stopPropagation()}
+          onKeyDown={e => {
+            if (e.key === "Escape") { e.preventDefault(); closeSwitcher(); }
+            if (e.key === "Tab") { e.preventDefault(); }
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault(); setSwitchIndex(i => Math.max(0, Math.min(switchResults.length - 1, i + (e.key === "ArrowDown" ? 1 : -1))));
+            }
+            if (e.key === "Enter" && switchResults[switchIndex]) {
+              e.preventDefault(); open(switchResults[switchIndex]); closeSwitcher();
+            }
+          }}>
+          <input autoFocus aria-label="快速尋找筆記" role="combobox" aria-expanded="true" aria-controls="note-switch-results"
+            aria-activedescendant={switchResults[switchIndex] ? `note-switch-${switchIndex}` : undefined}
+            placeholder="輸入標題或路徑…" value={switchQuery} onChange={e => { setSwitchQuery(e.target.value); setSwitchIndex(0); }} />
+          <div role="listbox" id="note-switch-results">
+            {switchResults.map((n, i) => <div role="option" id={`note-switch-${i}`} aria-selected={i === switchIndex}
+              key={identity(n)} onMouseEnter={() => setSwitchIndex(i)} onClick={() => { open(n); closeSwitcher(); }}>
+              <strong>{label(n)}</strong><small>{n.name}</small>
+            </div>)}
+          </div>
+          {!switchResults.length && <p>沒有符合的筆記</p>}
+          <small>↑ ↓ 選擇 · Enter 開啟 · Esc 關閉</small>
+        </div>
+      </div>}
       <header className="vault-header">
         <div>
           <small>MARKDOWN VAULT</small>
           <h1>{editor ? "筆記工作區" : "知識庫"}</h1>
+          <button ref={switchTrigger} onClick={() => { switchOrigin.current = switchTrigger.current; setSwitchQuery(""); setSwitchIndex(0); setSwitcher(true); }}>快速切換筆記 · Ctrl/⌘ O</button>
         </div>
         <div className="vault-actions">
           <a
@@ -980,6 +1047,13 @@ export function Notes({
                   {l.status !== "resolved" ? " · 未解析" : ""}
                 </button>
               ))}
+              <section aria-label="探索相關筆記">
+                <h3>探索相關筆記</h3>
+                <p className="vault-muted">依共同標籤、分類與對外連結，找出尚未連結的筆記。</p>
+                {related.length ? related.map(({note, reasons}) => <button key={identity(note)} onClick={() => open(note)}>
+                  <strong>{label(note)}</strong><small style={{display: "block"}}>{reasons.join(" · ")}</small>
+                </button>) : <p className="vault-muted">目前沒有尚未連結的相關筆記。加入分類或標籤後可在此探索。</p>}
+              </section>
               <button onClick={() => setView("localgraph")}>
                 查看鄰近關係圖
               </button>
@@ -1598,6 +1672,15 @@ function NoteEditor({
     a.click();
     setTimeout(() => URL.revokeObjectURL(u), 10000);
   }
+  function formatSelection(marker: string) {
+    const area = textarea.current;
+    if (!area) return;
+    const start = area.selectionStart, end = area.selectionEnd;
+    const value = source ? text : body(text);
+    const next = value.slice(0, start) + marker + value.slice(start, end) + marker + value.slice(end);
+    setText((source ? "" : text.slice(0, text.length - body(text).length)) + next);
+    requestAnimationFrame(() => { area.focus(); area.setSelectionRange(start + marker.length, end + marker.length); });
+  }
   function insert(n: Note) {
     if (!n.id) return;
     const area = textarea.current;
@@ -1623,9 +1706,18 @@ function NoteEditor({
     });
   }
   return (
-    <section className="vault-edit">
+    <section className="vault-edit" onKeyDown={e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "e") {
+        e.preventDefault(); setPreview(p => !p);
+      }
+    }}>
       <p role="status">{status}</p>
       <div className="vault-actions">
+        {!preview && <>
+          <button title="Ctrl/⌘ B" onClick={() => formatSelection("**")}>粗體</button>
+          <button title="Ctrl/⌘ I" onClick={() => formatSelection("*")}>斜體</button>
+          <button onClick={() => formatSelection("`")}>行內程式碼</button>
+        </>}
         <button disabled={busy || blocked || !dirty} onClick={save}>
           立即同步
         </button>
@@ -1685,6 +1777,9 @@ function NoteEditor({
           }
           spellCheck={false}
           onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && ["b", "i"].includes(e.key.toLowerCase())) {
+              e.preventDefault(); formatSelection(e.key.toLowerCase() === "b" ? "**" : "*");
+            }
             if ((e.ctrlKey || e.metaKey) && e.key === "s") {
               e.preventDefault();
               save();
