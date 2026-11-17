@@ -38,6 +38,7 @@ import { MathText } from "./MathText";
 import "katex/dist/katex.min.css";
 import "./style.css";
 const Library = React.lazy(() => import("./Library").then(m => ({default:m.Library})));
+const Apcs = React.lazy(() => import("./Apcs").then(m => ({default:m.Apcs})));
 const Notes = React.lazy(() => import("./Notes").then(m => ({default:m.Notes})));
 import { Motorcycle } from "./Motorcycle";
 import { Mcp } from "./Mcp";
@@ -401,7 +402,8 @@ function App() {
             {active === "motorcycle" && <Motorcycle key={uid} api={api} />}
             {active === "mcp" && <Mcp key={uid} api={api} />}
             {active === "notes" && <React.Suspense fallback={<p>正在載入筆記工作區…</p>}><Notes key={uid} api={api} uid={uid} editor={editor} /></React.Suspense>}
-            {active === "information" && <><h1>資訊類</h1><div className="subject-grid"><button className="subject-card" onClick={() => navigate("practice/APCS")}><h2>APCS</h2><p>程式識讀、演算法與資料結構</p></button><button className="subject-card" onClick={() => navigate("ctf")}><h2>CTF</h2><p>CSAW 題庫、旗標驗證與五日練習</p></button></div></>}
+            {active === "apcs" && <React.Suspense fallback={<p>載入 APCS…</p>}><Apcs key={uid} api={api} uid={uid} token={token} initialId={route.split("/")[1]} /></React.Suspense>}
+            {active === "information" && <><h1>資訊類</h1><div className="subject-grid"><button className="subject-card" onClick={() => navigate("apcs")}><h2>APCS</h2><p>程式識讀、演算法與資料結構</p></button><button className="subject-card" onClick={() => navigate("ctf")}><h2>CTF</h2><p>CSAW 題庫、旗標驗證與五日練習</p></button></div></>}
             {active === "home" && (
               <Home stats={stats} catalog={catalog} sessions={sessions} showGsat={Boolean(access?.gsat)} />
             )}
@@ -806,7 +808,7 @@ function Practice({
       </p>
       <section className="panel practice-panel">
         <h2>安排一組練習</h2>
-        {!isApcs && <p><a href="#term">閱讀全部段考原卷與逐題索引 →</a></p>}
+        {isApcs ? <p><a href="#apcs">前往 APCS 歷屆觀念與實作題庫（含 Python 線上評測） →</a></p> : <p><a href="#term">閱讀全部段考原卷與逐題索引 →</a></p>}
         <label className="practice-subject-select">選擇科目
           <select aria-label="選擇科目" value={subject} onChange={(e) => {
             setSubject(e.target.value); setConcept(""); setUnitId(""); setExam(""); setSemester(""); setYear("");

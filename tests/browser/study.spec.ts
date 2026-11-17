@@ -147,6 +147,7 @@ test("APCS exercises are answered and graded entirely inside Study", async ({ pa
   await login(page, "apcs-student");
   await page.getByRole("link", {name:"資訊類",exact:true}).click();
   await page.getByRole("button", {name:"APCS 程式識讀、演算法與資料結構"}).click();
+  await page.getByRole("link", {name:"24 題原創練習 →"}).click();
   await expect(page.getByLabel("選擇科目")).toHaveValue("APCS");
   await page.getByRole("button", { name: "開始練習", exact: true }).click();
   await expect(page.locator(".question-panel")).toContainText("APCS 類型練習");

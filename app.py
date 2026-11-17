@@ -714,6 +714,8 @@ if DB_PATH.resolve()==(ROOT/'data/study.db').resolve():
 init_db()
 from library import install as install_library
 library_access = install_library(app, db, user, ROOT)
+from apcs import install as install_apcs
+install_apcs(app, db, user, ROOT)
 from motorcycle import install as install_motorcycle
 install_motorcycle(app, db, user, unpack, question, session)
 from notes import install as install_notes

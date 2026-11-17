@@ -34,6 +34,24 @@ for manifest in (SOURCE_PRIVATE/'education').glob('*/manifest.json'):
 os.environ['STUDY_LIBRARY_DIR']=str(ISOLATED_PRIVATE)
 
 import app
+# APCS browser fixtures use a deterministic fake runner, never Docker or production data.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tests'))
+from test_apcs import fixture_bank
+from apcs import import_bank
+from apcs_worker import process_one
+import threading
+with app.db() as c:
+    import_bank(c, fixture_bank(), ISOLATED_PRIVATE)
+class BrowserApcsRunner:
+    image='test-only-python-fixture'
+    def run(self,code,stdin,*args,**kwargs):
+        return {'verdict':'OK','stdout':str(sum(map(int,stdin.split()))) if code.strip()=='print(sum(map(int, input().split())))' else '0', 'stderr':'','seconds':0.01}
+def apcs_test_worker():
+    while True:
+        try: process_one(app.DB_PATH, BrowserApcsRunner())
+        except Exception: pass  # test server shutdown can remove its temporary directory
+        time.sleep(0.2)
+threading.Thread(target=apcs_test_worker,daemon=True).start()
 from jose import jwt
 from fastapi import HTTPException
 app.app.router.routes=[r for r in app.app.router.routes if r.path!='/study/api/login']

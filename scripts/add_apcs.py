@@ -66,7 +66,7 @@ QUESTIONS = [
 
 def main():
     catalog = json.loads(CATALOG.read_text())
-    catalog["questions"] = [q for q in catalog["questions"] if q["subject"] != "APCS"]
+    catalog["questions"] = [q for q in catalog["questions"] if not q.get("source_id", "").startswith("apcs-study-v1-")]
     catalog["papers"] = [p for p in catalog["papers"] if p.get("paper") != "apcs-study-original-v1"]
     additions = []
     for index, item in enumerate(QUESTIONS, 1):
