@@ -5,7 +5,7 @@
 | 功能 | 第一站 | 需要時再看 | 驗證入口 |
 | --- | --- | --- | --- |
 | 作答、題目、紀錄及登入 API | `app.py` | `tests/test_api.py`、`tests/test_batch_submission.py` | pytest tests/test_api.py tests/test_batch_submission.py |
-| 前端主流程與整組交卷／檢討 | `src/main.tsx` | `src/presentation.ts`（題組、題幹與選項呈現）、 `src/sessionWork.ts`（跨題答案與同步佇列）、`src/style.css`、`src/MathText.tsx`（公式顯示） | npm run build；tests/browser/batch.spec.ts、tests/browser/math.spec.ts |
+| 前端主流程與整組交卷／檢討 | `src/main.tsx` | `src/presentation.ts`（題組、題幹、APCS 程式碼展開與選項呈現）、 `src/sessionWork.ts`（跨題答案與同步佇列）、`src/style.css`、`src/MathText.tsx`（公式與 IDE 程式碼顯示） | npm run build；tests/browser/batch.spec.ts、tests/browser/math.spec.ts、tests/browser/presentation.spec.ts |
 | 完整段考／學測原卷、逐題索引與進度 | `library.py` | `src/Library.tsx`、`src/libraryDraft.ts`（帳號隔離的原卷進度草稿）、`src/PaperReader.tsx`、`scripts/build_exam_materials.py`、私人清冊 `data/private/` | tests/test_library.py、tests/test_exam_materials.py；tests/browser/papers.spec.ts |
 | 機車筆試診斷、弱點補強與官方題庫 | `motorcycle.py`、`src/Motorcycle.tsx` | `scripts/import_motorcycle.py`（私人候選及重建保留）、`scripts/publish_motorcycle.py`（交易發布）、`docs/MOTORCYCLE.md` | tests/test_motorcycle.py；tests/browser/motorcycle.spec.ts |
 | 筆記 | `notes.py` | `notes_vault.py`、`src/Notes.tsx`、`src/notes.css`、`tests/test_notes.py` | tests/test_notes.py；tests/browser/notes.spec.ts |
@@ -31,6 +31,7 @@
 
 每輪修改後核對並新增一筆，最多 20 筆，最新在前；純討論與唯讀查詢不新增。
 
+- 2026-11-17：APCS 題目含程式碼與單行分號／迴圈敘述改以 IDE 視窗（檔名標頭、行號欄、4 空白縮排輔助線、語法高亮與換行符號 `↵`）呈現，保留既有題目版本與作答草稿，無路徑變動。
 - 2026-11-01：筆記新增未連結提及、正文摘錄與安全定位／建立固定 ID 連結，排除程式碼及既有連結；支援 [[ 行內連結補全與鍵盤選取，保留版本與草稿防護，功能入口不變。
 - 2026-11-01：筆記新增依共同標籤、分類及連結探索尚未連結筆記與推薦原因；新增 Ctrl/⌘ O 快速切換、鍵盤選取與標題／路徑搜尋，支援粗體／斜體及編輯預覽快捷鍵；沿用草稿與同步保護，功能路徑不變。
 - 2026-10-31：完成 Study 手機 App 原生化與掃碼直載：網頁版中心展示專屬下載 QR Code，手機相機掃描即以 Content-Disposition 直接啟動 APK 自動下載（零額外操作）；完成 Study.apk 簽章打包、PWA 獨立安裝、離線 Service Worker、手機底部 App 導覽列與 Safe Area 適配、左右滑動切題手勢。
@@ -50,4 +51,3 @@
 - 2026-10-19：擴展高二全學年 6 次段考（上學期 1~3 次、下學期 1~3 次）9 科目 Markdown 題目匯入（PDF-only 漏卷於 2026-10-20 補齊），擴展掃描與題型正規化管線，新增地理科目支援與段考篩選，題庫有效題目擴展至 5,592 題（2,403 題 ready，0 結構錯誤）。
 - 2026-10-19：新增九階段 40 題 CTF 主線、12 題自有教材、學習事件／提示／補強與學習卡；既有固定映像加入一鍵本機 lifecycle、動態埠與 readiness 證據，保留分類瀏覽及原題進度。
 - 2026-10-14：補齊全部已取得段考原卷入口與來源索引、新增授權逐頁閱讀及檢討來源連結；重寫學測擷取，修復數學選填答案、國寫／英文缺題與跨頁答案表。答案證據與原卷保留私人資料，未校對索引不啟用自動判分。
-- 2026-10-13：刷題改為左右自由切題、單選直接選定、多選定位後空白勾選與整組交卷；新增 sessionWork.ts 統一背景保存，交卷使用資料庫交易與冪等重試，成果頁提供集中檢討；Nginx 請求上限調為 1 MB 以容納整組答案。

@@ -1579,7 +1579,7 @@ function QuestionWork({q, sid, token, api, work, attempt, reviewing, locked, onW
             <div className="passage-body">{math(parsed.passage)}</div>
           </div>
         )}
-        <div className="question-instruction">{math(parsed.stem)}</div>
+        <div className="question-instruction">{math(parsed.displayStem || parsed.stem)}</div>
 
         {/* Display question images directly under stem */}
         {q.images && q.images.length > 0 && (
@@ -1632,7 +1632,7 @@ function QuestionWork({q, sid, token, api, work, attempt, reviewing, locked, onW
                     onFocus={() => setLocated(i)} onClick={() => {if (!disabled) {setLocated(i); select(opt.value);}}}>
                     {parsed.interactionKind === 'multiple' && <span className="multi-check" aria-hidden="true">{selected ? '✓' : ''}</span>}
                     <span className="option-badge">{opt.label}</span>
-                    <div className="option-content">{opt.text && opt.text !== opt.label ? <span className="option-text">{math(opt.text)}</span> : <span className="option-caption">選項 {opt.label}</span>}</div>
+                    <div className="option-content">{opt.text && opt.text !== opt.label ? <span className="option-text">{math(opt.displayText || opt.text)}</span> : <span className="option-caption">選項 {opt.label}</span>}</div>
                   </div>;
                 })}
               </div></>

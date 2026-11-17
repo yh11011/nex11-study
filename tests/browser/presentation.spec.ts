@@ -4,6 +4,8 @@ import {
   normalizeUnderlinesAndQuotes,
   extractPassage,
   parseQuestion,
+  expandPythonStatements,
+  formatStemWithIdeCode,
 } from "../../src/presentation";
 
 test.describe("Presentation adapter unit tests", () => {
@@ -114,4 +116,36 @@ test('written questions retain explicit shared context without duplicating it in
  const parsed=parseQuestion({kind:'written',passage_text:'請依資料作答。',body:'請依資料作答。\n解釋此現象。',options:[]});
  expect(parsed.passage).toBe('請依資料作答。');
  expect(parsed.stem).toBe('解釋此現象。');
+});
+
+test('formats APCS code questions into multi-line IDE code blocks with clear line breaks and indentation', () => {
+  expect(expandPythonStatements('x = 3; y = 5; x, y = y, x + y')).toBe('x = 3\ny = 5\nx, y = y, x + y');
+  expect(expandPythonStatements('while n > 0: n //= 2; count += 1')).toBe('while n > 0:\n    n //= 2\n    count += 1');
+  expect(expandPythonStatements('for i in range(n): for j in range(i): work()')).toBe(
+    'for i in range(n):\n    for j in range(i):\n        work()'
+  );
+
+  const qWhile = parseQuestion({
+    subject: 'APCS',
+    source_id: 'apcs-study-v1-03',
+    kind: 'single',
+    body: '若 n=37，依序執行 while n > 0: n //= 2; count += 1（count 初值為 0），最後 count 為何？\n(A) 5\n(B) 6\n(C) 7\n(D) 37',
+    options: ['A', 'B', 'C', 'D'],
+  });
+  expect(qWhile.displayStem).toContain('```python\nn = 37\ncount = 0\nwhile n > 0:\n    n //= 2\n    count += 1\n```');
+
+  const qFor = parseQuestion({
+    subject: 'APCS',
+    source_id: 'apcs-study-v1-02',
+    kind: 'single',
+    body: '執行下列 Python 程式後，s 為何？\ns = 0\nfor i in range(1, 6):\n    s += i * i\n(A) 15\n(B) 30\n(C) 55\n(D) 91',
+    options: ['A', 'B', 'C', 'D'],
+  });
+  expect(qFor.displayStem).toContain('```python\ns = 0\nfor i in range(1, 6):\n    s += i * i\n```');
+
+  const qNested = formatStemWithIdeCode(
+    { subject: 'APCS', kind: 'single', body: '' },
+    '兩層迴圈：for i in range(n): for j in range(i): work()。work() 為 O(1)，總複雜度為何？'
+  );
+  expect(qNested).toContain('```python\nfor i in range(n):\n    for j in range(i):\n        work()\n```');
 });
