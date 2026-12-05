@@ -5,7 +5,7 @@
 | 功能 | 第一站 | 需要時再看 | 驗證入口 |
 | --- | --- | --- | --- |
 | 作答、題目、紀錄及登入 API | `app.py` | `tests/test_api.py`、`tests/test_batch_submission.py` | pytest tests/test_api.py tests/test_batch_submission.py |
-| 前端主流程與整組交卷／檢討 | `src/main.tsx` | `src/presentation.ts`（題組、題幹、APCS 程式碼展開與選項呈現）、 `src/sessionWork.ts`（跨題答案與同步佇列）、`src/style.css`、`src/MathText.tsx`（公式與 IDE 程式碼顯示） | npm run build；tests/browser/batch.spec.ts、tests/browser/math.spec.ts、tests/browser/presentation.spec.ts |
+| 前端主流程與整組交卷／檢討 | `src/main.tsx` | `src/CategoryPicker.tsx`（首頁與全站多層類別篩選彈窗）、`src/presentation.ts`（題組、題幹、APCS 程式碼展開與選項呈現）、 `src/sessionWork.ts`（跨題答案與同步佇列）、`src/style.css`、`src/MathText.tsx`（公式與 IDE 程式碼顯示） | npm run build；tests/browser/batch.spec.ts、tests/browser/math.spec.ts、tests/browser/presentation.spec.ts |
 | 完整段考／學測原卷、逐題索引與進度 | `library.py` | `src/Library.tsx`、`src/libraryDraft.ts`（帳號隔離的原卷進度草稿）、`src/PaperReader.tsx`、`scripts/build_exam_materials.py`、私人清冊 `data/private/` | tests/test_library.py、tests/test_exam_materials.py；tests/browser/papers.spec.ts |
 | 機車筆試診斷、弱點補強與官方題庫 | `motorcycle.py`、`src/Motorcycle.tsx` | `scripts/import_motorcycle.py`（私人候選及重建保留）、`scripts/publish_motorcycle.py`（交易發布）、`docs/MOTORCYCLE.md` | tests/test_motorcycle.py；tests/browser/motorcycle.spec.ts |
 | APCS 歷屆觀念與實作題庫及 Python 評測 | `apcs.py`、`apcs_worker.py` | `src/Apcs.tsx`、`src/apcs.css`、`scripts/import_apcs.py`（私人候選與交易發布）、`scripts/verify_apcs_tests.py`（gVisor 沙盒測資驗證）、`scripts/add_apcs.py`、`sandbox/apcs.Dockerfile`、`deploy/study-apcs-worker.service`、私人來源 `data/private/apcs/` | tests/test_apcs.py、tests/test_apcs_sandbox.py；tests/browser/apcs.spec.ts |
@@ -32,6 +32,7 @@
 
 每輪修改後核對並新增一筆，最多 20 筆，最新在前；純討論與唯讀查詢不新增。
 
+- 2026-12-05：精簡首頁題組入口為最常用的 APCS、段考、CTF 與前 4 個常用段考科目，新增多層詳細類別篩選彈窗（`src/CategoryPicker.tsx`）支援直達各細分類；APCS 新增觀念（理論）／實作與初級／中級／中高級／高級分級衍生欄位（`apcs.py`）及階層分組篩選面板，CTF 系列補齊難度分級篩選與深層連結。
 - 2026-11-17：補全 APCS 歷屆觀念（程式識讀 135 題，含逐題原卷裁切與去紅字版面）與實作題庫（135 題，補入 2018-06、2018-10 及 2026-06 初／中級試題、解題核心思路與 41 題 gVisor 沙盒驗證評測），整合 IDE 程式碼檢視並保留 24 題原創練習。
 - 2026-11-17：APCS 題目含程式碼與單行分號／迴圈敘述改以 IDE 視窗（檔名標頭、行號欄、4 空白縮排輔助線、語法高亮與換行符號 `↵`）呈現，保留既有題目版本與作答草稿，無路徑變動。
 - 2026-11-01：筆記新增未連結提及、正文摘錄與安全定位／建立固定 ID 連結，排除程式碼及既有連結；支援 [[ 行內連結補全與鍵盤選取，保留版本與草稿防護，功能入口不變。
@@ -51,4 +52,3 @@
 - 2026-10-21：新增原卷進度本機草稿與未存提醒、上下學期選題、保護權限的題幹全文搜尋；題庫介面延遲載入並拆分 React／公式資源。新增網站修復驗收追蹤，題庫內容與素材仍另行處理。
 - 2026-10-20：補齊 17 份 PDF-only 段考的 326 筆實際題號，總題庫 5,918 筆；155 份原卷與 5,257 份 Markdown 覆蓋檢查通過。新增題目維持待校對，原有 ready 2,403 題不變；重建加入逐題／資料庫完整性閘門，私人 PDF 題號範圍在重建原卷索引時保留。
 - 2026-10-19：擴展高二全學年 6 次段考（上學期 1~3 次、下學期 1~3 次）9 科目 Markdown 題目匯入（PDF-only 漏卷於 2026-10-20 補齊），擴展掃描與題型正規化管線，新增地理科目支援與段考篩選，題庫有效題目擴展至 5,592 題（2,403 題 ready，0 結構錯誤）。
-- 2026-10-19：新增九階段 40 題 CTF 主線、12 題自有教材、學習事件／提示／補強與學習卡；既有固定映像加入一鍵本機 lifecycle、動態埠與 readiness 證據，保留分類瀏覽及原題進度。

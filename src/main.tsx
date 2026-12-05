@@ -33,6 +33,7 @@ import {
   Download,
   Smartphone,
   QrCode,
+  SlidersHorizontal,
 } from "lucide-react";
 import { MathText } from "./MathText";
 import "katex/dist/katex.min.css";
@@ -43,6 +44,7 @@ const Notes = React.lazy(() => import("./Notes").then(m => ({default:m.Notes})))
 import { Motorcycle } from "./Motorcycle";
 import { Mcp } from "./Mcp";
 import { InstallPrompt } from "./InstallPrompt";
+import { CategoryPicker, type CategoryTab } from "./CategoryPicker";
 import { useSwipe } from "./useSwipe";
 import { useSessionWork, hasAnswer } from "./sessionWork";
 import { parseQuestion } from "./presentation";
@@ -228,6 +230,12 @@ function App() {
   const [error, setError] = useState(""),
     [expired, setExpired] = useState(false),
     [refresh, setRefresh] = useState(0);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerTab, setPickerTab] = useState<CategoryTab>("apcs");
+  const openCategoryPicker = (tab: CategoryTab = "apcs") => {
+    setPickerTab(tab);
+    setPickerOpen(true);
+  };
   let uid = "";
   try {
     uid = JSON.parse(
@@ -299,7 +307,9 @@ function App() {
   };
   const updated = () => setRefresh((v) => v + 1);
   const editor = location.pathname.replace(/\/$/, "") === "/study/editor";
-  const active = editor && route !== "login" ? "notes" : route.split("/")[0];
+  const [routePath, routeQuery = ""] = route.split("?");
+  const routeParts = routePath.split("/");
+  const active = editor && routePath !== "login" ? "notes" : routeParts[0];
   return (
     <div className={editor ? "shell editor-shell" : "shell"}>
       <aside className="sidebar">
@@ -371,6 +381,11 @@ function App() {
               : (
                   {
                     home: "學習首頁",
+                    apcs: "APCS 題庫",
+                    ctf: "CTF 資安",
+                    gsat: "學測原卷",
+                    term: "段考原卷",
+                    information: "資訊類",
                     motorcycle: "機車筆試",
                     practice: "開始練習",
                     review: "錯題複習",
@@ -382,6 +397,15 @@ function App() {
                 )[active] || "Study"}
           </span>
           <span className="term-tag">
+            {token && (
+              <button
+                type="button"
+                className="topbar-filter-btn"
+                onClick={() => openCategoryPicker(active === "practice" ? "exam" : active === "ctf" ? "ctf" : "apcs")}
+              >
+                <SlidersHorizontal size={14} /> 篩選類別
+              </button>
+            )}
             {account ? `${account.username} · ${account.role === "admin" ? "管理員" : (account.role === "guest" ? "訪客模式" : "nex11 帳號")}` : "nex11 帳號"}
             {token ? <button onClick={logout}>登出／切換帳號</button> : <a href="#login">登入</a>}
           </span>
@@ -396,29 +420,35 @@ function App() {
                 {error} <button onClick={updated}>重試</button>
               </div>
             )}
-            {active === "term" && <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"term"} track="term" initialId={route.split("/")[1]} api={api} token={token}/></React.Suspense>}
-            {active === "gsat" && (access?.gsat ? <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"gsat"} track="gsat" api={api} token={token}/></React.Suspense> : <p>此帳號沒有可存取的學測資料。</p>)}
-            {active === "ctf" && <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"ctf"} track="ctf" api={api} token={token} /></React.Suspense>}
+            {active === "term" && <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"term"} track="term" initialId={routeParts[1]} initialQuery={routeQuery} api={api} token={token}/></React.Suspense>}
+            {active === "gsat" && (access?.gsat ? <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"gsat"} track="gsat" initialQuery={routeQuery} api={api} token={token}/></React.Suspense> : <p>此帳號沒有可存取的學測資料。</p>)}
+            {active === "ctf" && <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"ctf"} track="ctf" initialQuery={routeQuery} api={api} token={token} /></React.Suspense>}
             {active === "motorcycle" && <Motorcycle key={uid} api={api} />}
             {active === "mcp" && <Mcp key={uid} api={api} />}
             {active === "notes" && <React.Suspense fallback={<p>正在載入筆記工作區…</p>}><Notes key={uid} api={api} uid={uid} editor={editor} /></React.Suspense>}
-            {active === "apcs" && <React.Suspense fallback={<p>載入 APCS…</p>}><Apcs key={uid} api={api} uid={uid} token={token} initialId={route.split("/")[1]} /></React.Suspense>}
+            {active === "apcs" && <React.Suspense fallback={<p>載入 APCS…</p>}><Apcs key={uid} api={api} uid={uid} token={token} initialId={routeParts[1]} initialQuery={routeQuery} /></React.Suspense>}
             {active === "information" && <><h1>資訊類</h1><div className="subject-grid"><button className="subject-card" onClick={() => navigate("apcs")}><h2>APCS</h2><p>程式識讀、演算法與資料結構</p></button><button className="subject-card" onClick={() => navigate("ctf")}><h2>CTF</h2><p>CSAW 題庫、旗標驗證與五日練習</p></button></div></>}
             {active === "home" && (
-              <Home stats={stats} catalog={catalog} sessions={sessions} showGsat={Boolean(access?.gsat)} />
+              <Home
+                stats={stats}
+                catalog={catalog}
+                sessions={sessions}
+                showGsat={Boolean(access?.gsat)}
+                onOpenPicker={openCategoryPicker}
+              />
             )}
             {(active === "practice" || active === "review") && (
               <Practice
                 catalog={catalog}
                 api={api}
                 mode={active === "review" ? "review" : "practice"}
-                route={route}
+                route={routePath}
               />
             )}
             {active === "session" && (
               <SessionPage
-                key={uid+"/"+route.split("/")[1]}
-                sid={route.split("/")[1]}
+                key={uid+"/"+routeParts[1]}
+                sid={routeParts[1]}
                 token={token}
                 uid={uid}
                 api={api}
@@ -432,6 +462,14 @@ function App() {
           </div>
         )}
       </main>
+      <CategoryPicker
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        subjects={catalog?.subjects || []}
+        showGsat={Boolean(access?.gsat)}
+        initialTab={pickerTab}
+        onSelect={(target) => navigate(target)}
+      />
       {expired && (
         <div className="modal-backdrop">
           <div className="modal">
@@ -553,31 +591,84 @@ function Login({
     </section>
   );
 }
+const DEFAULT_COMMON_SUBJECTS = ["數學 A", "英語文", "物理", "化學"];
+
 function Home({
   showGsat,
   stats,
   catalog,
   sessions,
+  onOpenPicker,
 }: {
   stats: Analytics;
   catalog: Catalog | null;
   sessions: Summary[];
-  showGsat:boolean;
+  showGsat: boolean;
+  onOpenPicker: (tab?: CategoryTab) => void;
 }) {
   const unfinished = sessions.find((s) => !s.completed && s.submitted < s.questions.length);
+  const examSubjects = (catalog?.subjects || []).filter((s) => s.name !== "APCS");
+  const recentOrder = [
+    ...new Set([
+      ...sessions.map((s) => s.filters?.subject).filter(Boolean),
+      ...stats.groups.map((g) => g.subject).filter(Boolean),
+      ...DEFAULT_COMMON_SUBJECTS,
+    ]),
+  ];
+  const featuredSubjects = recentOrder
+    .map((name) => examSubjects.find((s) => s.name === name))
+    .filter((s): s is NonNullable<typeof s> => Boolean(s))
+    .slice(0, 4);
+  const hiddenSubjectCount = Math.max(0, examSubjects.length - featuredSubjects.length);
+
   return (
     <>
       <div className="page-heading">
         <div>
           <div className="eyebrow">YOUR LEARNING JOURNEY</div>
           <h1>今天，往前一點點。</h1>
-          <p>不急著做完所有題目，先把一個觀念弄懂。</p>
+          <p>畫面只保留最常用的入口；其餘科目與細分難度，隨時可點篩選展開。</p>
         </div>
-        <div className="date-note">
-          學習領域<span>按自己的目標前進</span>
-        </div>
+        <button
+          type="button"
+          className="home-filter-btn"
+          onClick={() => onOpenPicker("apcs")}
+        >
+          <SlidersHorizontal size={16} />
+          <span>篩選詳細類別</span>
+        </button>
       </div>
-      <div className="subject-grid learning-tracks">{[["practice","段考","台中一中歷屆試題 · 九科練習"],["gsat","學測","官方原卷 · 年度與科目"],["information","資訊類","APCS · CTF 競賽練習"],["motorcycle","機車筆試","先診斷 50 題，再依弱點補強"]].filter(([p])=>p!=="gsat"||showGsat).map(([p,t,d])=><button className="subject-card" key={p} onClick={()=>navigate(p)}><h2>{t}</h2><p>{d}</p></button>)}</div>
+      <div className="subject-grid learning-tracks">
+        <button className="subject-card" onClick={() => navigate("apcs")}>
+          <span className="subject-en">APCS · 觀念與實作</span>
+          <h2>APCS</h2>
+          <p>觀念（理論）與實作初／中／中高／高級分組篩選</p>
+        </button>
+        <button className="subject-card" onClick={() => navigate("practice")}>
+          <span className="subject-en">SCHOOL EXAMS</span>
+          <h2>段考</h2>
+          <p>歷屆分科練習 · 依段考、課文單元與知識點選題</p>
+        </button>
+        <button className="subject-card" onClick={() => navigate("ctf")}>
+          <span className="subject-en">SECURITY · CTF</span>
+          <h2>CTF</h2>
+          <p>概念主線與七大領域實作挑戰</p>
+        </button>
+        <button
+          type="button"
+          className="category-more-card"
+          onClick={() => onOpenPicker("apcs")}
+        >
+          <span className="subject-en">ALL CATEGORIES</span>
+          <h2>
+            <SlidersHorizontal size={18} /> 更多類別與詳細篩選
+          </h2>
+          <p>
+            APCS 實作分級 · 全部段考科目 · CTF 領域難度
+            {showGsat ? " · 學測原卷" : ""} · 機車筆試
+          </p>
+        </button>
+      </div>
       <section className="hero">
         <div>
           <span className="pill">專注練習 · 累積理解</span>
@@ -686,12 +777,21 @@ function Home({
         })}
       </div>
       <div className="section-title">
-        <h2>段考 · 選一科，開始練習</h2>
-        <p><a href="#term">閱讀全部段考原卷與逐題索引 →</a></p>
-        <span>原始試卷核對 · 逐題保存紀錄</span>
+        <div>
+          <h2>常用段考科目</h2>
+          <p><a href="#term">閱讀全部段考原卷與逐題索引 →</a></p>
+        </div>
+        <button
+          type="button"
+          className="section-filter-btn"
+          onClick={() => onOpenPicker("exam")}
+        >
+          <SlidersHorizontal size={15} />
+          {hiddenSubjectCount > 0 ? `查看其餘 ${hiddenSubjectCount} 科與全部類別` : "篩選全部類別"}
+        </button>
       </div>
-      <div className="subject-grid">
-        {catalog?.subjects.filter(s => s.name !== "APCS").map((s, i) => {
+      <div className="subject-grid featured-subjects">
+        {featuredSubjects.map((s, i) => {
           const Icon = subjectIcons[s.name] || BookOpen;
           const copy = subjectCopy[s.name] || {
             en: s.name,

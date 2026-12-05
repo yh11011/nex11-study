@@ -84,11 +84,34 @@ def allowed(p, uid):
 
 PUBLIC_FIELDS = ('id', 'kind', 'title', 'exam', 'number', 'topic', 'body', 'options', 'samples',
                  'judge_ready', 'judge_label', 'content_status', 'language', 'limits', 'solution_url')
+APCS_LEVELS = ('初級', '中級', '中高級', '高級')
+
+
+def problem_level(p):
+    if p.get('kind') == 'concept':
+        return '觀念'
+    if p.get('level') in APCS_LEVELS:
+        return p['level']
+    title = str(p.get('title') or '')
+    for lv in ('中高級', '初級', '中級', '高級'):
+        if lv in title:
+            return lv
+    exam = str(p.get('exam') or '')
+    if exam.endswith('-b'):
+        return '初級'
+    if exam.endswith('-mh'):
+        return '中高級'
+    if exam.endswith('-m'):
+        return '中級'
+    if exam.endswith('-h'):
+        return '高級'
+    return {1: '初級', 2: '中級', 3: '中高級', 4: '高級'}.get(p.get('number'), '未分級')
 
 
 def public_problem(row):
     p = json.loads(row['content'])
     out = {k: p[k] for k in PUBLIC_FIELDS if k in p}
+    out['level'] = problem_level(p)
     out['version'] = row['id']
     out['sources'] = [{'url': s['url'], 'label': s.get('label', '題目來源')} for s in p['sources']]
     out['assets'] = [{'index': i, 'name': a.get('name', '題目附圖')} for i, a in enumerate(p.get('assets', []))]

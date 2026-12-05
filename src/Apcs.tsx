@@ -1,16 +1,37 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
+import {ChevronDown, ChevronUp, RotateCcw, Search, SlidersHorizontal, X} from 'lucide-react';
 import {IdeCodeBlock} from './MathText';
 import './apcs.css';
 
 type Api = (path:string, init?:RequestInit)=>Promise<any>;
-type Problem = {id:string;version:string;title:string;kind:'coding'|'concept';exam:string;topic:string;language:string;body:string;options?:string[];samples?:{input:string;output:string}[];assets?:{index:number;name:string}[];judge_ready:boolean;judge_label:string;content_status:string;sources:{url:string;label:string}[];progress?:{attempts:number;solved:number};draft?:{code:string;revision:number};history?:Submission[]};
+type Problem = {id:string;version:string;title:string;kind:'coding'|'concept';level?:string;exam:string;number?:number;topic:string;language:string;body:string;options?:string[];samples?:{input:string;output:string}[];assets?:{index:number;name:string}[];judge_ready:boolean;judge_label:string;content_status:string;sources:{url:string;label:string}[];progress?:{attempts:number;solved:number};draft?:{code:string;revision:number};history?:Submission[]};
 type Submission = {id:string;state:string;mode:string;created:number;code?:string;result:{verdict?:string;passed?:number;total?:number;scope?:string;correct?:string;explanation?:string;samples?:{verdict:string;stdout:string;stderr:string;expected:string}[]}};
+type GroupMode = 'auto' | 'level' | 'exam' | 'topic' | 'flat';
+
 const verdicts:Record<string,string>={AC:'通過',WA:'答案錯誤',RE:'執行錯誤',TLE:'超過時間限制',MLE:'超過記憶體限制',OLE:'輸出超過限制',IE:'評測系統錯誤，請重試'};
 const markdownPlugins=[remarkGfm,remarkMath];
+const CODING_LEVELS = ['初級', '中級', '中高級', '高級'] as const;
+const LEVEL_ORDER: Record<string, number> = {'初級': 1, '中級': 2, '中高級': 3, '高級': 4, '觀念': 5, '未分級': 6};
+const LEVEL_CLASS: Record<string, string> = {'初級': 'level-b', '中級': 'level-m', '中高級': 'level-mh', '高級': 'level-h', '觀念': 'level-c'};
+const PREVIEW_LIMIT = 6;
+
+function inferLevel(p: Problem): string {
+  if (p.level) return p.level;
+  if (p.kind === 'concept') return '觀念';
+  for (const lv of ['中高級', '初級', '中級', '高級']) {
+    if (p.title.includes(lv)) return lv;
+  }
+  if (p.exam.endsWith('-b')) return '初級';
+  if (p.exam.endsWith('-mh')) return '中高級';
+  if (p.exam.endsWith('-m')) return '中級';
+  if (p.exam.endsWith('-h')) return '高級';
+  return ({1: '初級', 2: '中級', 3: '中高級', 4: '高級'} as Record<number, string>)[p.number || 0] || '未分級';
+}
+
 function Markdown({text}:{text:string}) {return <ReactMarkdown remarkPlugins={markdownPlugins} rehypePlugins={[rehypeKatex]} skipHtml components={{a:({children,href})=><a href={href} target="_blank" rel="noreferrer">{children}</a>,img:()=>null,code:({className,children,...props})=>{const m=/language-([\w+-]+)/.exec(className||'');if(m)return <IdeCodeBlock language={m[1]} code={String(children).replace(/\n$/,'')}/>;return <code className={className} {...props}>{children}</code>}}}>{text}</ReactMarkdown>;}
 
 function Asset({pid,index,name,token}:{pid:string;index:number;name:string;token:string}) {
@@ -32,25 +53,429 @@ function Result({s}:{s:Submission}) {
   </section>;
 }
 
-export function Apcs({api,uid,token,initialId}:{api:Api;uid:string;token:string;initialId?:string}) {
+export function Apcs({api,uid,token,initialId,initialQuery}:{api:Api;uid:string;token:string;initialId?:string;initialQuery?:string}) {
   const apiRef=useRef(api);apiRef.current=api;
   const [items,setItems]=useState<Problem[]>([]);const [inventory,setInventory]=useState<any>({});const [error,setError]=useState('');
-  const [kind,setKind]=useState('all');const [exam,setExam]=useState('');const [topic,setTopic]=useState('');const [progress,setProgress]=useState('');const [search,setSearch]=useState('');const [loaded,setLoaded]=useState(false);
+  const [kind,setKind]=useState<'all'|'concept'|'coding'>('all');
+  const [level,setLevel]=useState('');
+  const [exam,setExam]=useState('');
+  const [topic,setTopic]=useState('');
+  const [judge,setJudge]=useState('');
+  const [progress,setProgress]=useState('');
+  const [search,setSearch]=useState('');
+  const [groupMode,setGroupMode]=useState<GroupMode>('auto');
+  const [filterOpen,setFilterOpen]=useState(false);
+  const [expandedGroups,setExpandedGroups]=useState<Record<string,boolean>>({});
+  const [loaded,setLoaded]=useState(false);
+
+  const lastQuery = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!initialQuery) {
+      lastQuery.current = '';
+      return;
+    }
+    if (lastQuery.current === initialQuery) return;
+    lastQuery.current = initialQuery;
+    const params = new URLSearchParams(initialQuery);
+    const qKind = params.get('kind');
+    const qLevel = params.get('level') || '';
+    const qExam = params.get('exam') || '';
+    const qTopic = params.get('topic') || '';
+    const qJudge = params.get('judge') || '';
+    const qProgress = params.get('progress') || '';
+    const qSearch = params.get('q') || '';
+    if (qLevel) {
+      setKind('coding');
+      setLevel(qLevel);
+    } else if (qKind === 'concept' || qKind === 'coding' || qKind === 'all') {
+      setKind(qKind);
+      setLevel('');
+    }
+    setExam(qExam);
+    setTopic(qTopic);
+    setJudge(qJudge);
+    setProgress(qProgress);
+    setSearch(qSearch);
+    if (qExam || qTopic || qJudge || qProgress) {
+      setFilterOpen(true);
+    }
+  }, [initialQuery]);
+
   const refresh=()=>apiRef.current('/apcs/problems').then(r=>{setItems(r.problems);setInventory(r.inventory);setLoaded(true)}).catch(e=>setError(e.message));
   useEffect(()=>{void refresh()},[uid,initialId]);
-  if(initialId)return <Workspace key={uid+'/'+initialId} pid={initialId} api={api} uid={uid} token={token}/>;
-  const filtered=items.filter(p=>(kind==='all'||p.kind===kind)&&(!exam||p.exam===exam)&&(!topic||p.topic===topic)&&(!progress||(progress==='solved'?p.progress?.solved:!p.progress?.solved))&&(!search||`${p.title} ${p.topic}`.toLowerCase().includes(search.toLowerCase())));
-  return <section className="apcs"><div className="apcs-heading"><div><p className="eyebrow">APCS · PYTHON</p><h1>程式，一題一題練。</h1><p>歷屆觀念與實作題，留下每一次思考與修改。</p></div><a className="button" href="#practice/APCS">24 題原創練習 →</a></div>
+
+  const normalized = useMemo(() => items.map(p => ({...p, level: inferLevel(p)})), [items]);
+  const conceptItems = useMemo(() => normalized.filter(p => p.kind === 'concept'), [normalized]);
+  const codingItems = useMemo(() => normalized.filter(p => p.kind === 'coding'), [normalized]);
+
+  const kindScoped = useMemo(() => (
+    kind === 'all' ? normalized : normalized.filter(p => p.kind === kind)
+  ), [normalized, kind]);
+
+  const availableExams = useMemo(() => [...new Set(kindScoped.map(p => p.exam))].sort().reverse(), [kindScoped]);
+  const availableTopics = useMemo(() => [...new Set(kindScoped.map(p => p.topic))].sort(), [kindScoped]);
+
+  const codingLevelCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const p of codingItems) {
+      const lv = p.level || '未分級';
+      counts[lv] = (counts[lv] || 0) + 1;
+    }
+    return counts;
+  }, [codingItems]);
+
+  const conceptExamShortcuts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const p of conceptItems) counts[p.exam] = (counts[p.exam] || 0) + 1;
+    return Object.entries(counts).sort((a, b) => b[0].localeCompare(a[0]));
+  }, [conceptItems]);
+
+  const filtered = useMemo(() => normalized.filter(p =>
+    (kind === 'all' || p.kind === kind) &&
+    (!level || p.level === level) &&
+    (!exam || p.exam === exam) &&
+    (!topic || p.topic === topic) &&
+    (!judge || (judge === 'ready' ? p.judge_ready : !p.judge_ready)) &&
+    (!progress || (progress === 'solved' ? p.progress?.solved : !p.progress?.solved)) &&
+    (!search || `${p.title} ${p.topic} ${p.exam} ${p.level || ''}`.toLowerCase().includes(search.toLowerCase()))
+  ), [normalized, kind, level, exam, topic, judge, progress, search]);
+
+  const effectiveGroupMode: Exclude<GroupMode, 'auto'> = useMemo(() => {
+    if (groupMode !== 'auto') return groupMode;
+    if (kind === 'concept') return 'exam';
+    return 'level';
+  }, [groupMode, kind]);
+
+  const grouped = useMemo(() => {
+    if (effectiveGroupMode === 'flat') {
+      return [{key: 'all', title: '符合條件的題目', items: filtered}];
+    }
+    const buckets = new Map<string, Problem[]>();
+    for (const p of filtered) {
+      const key =
+        effectiveGroupMode === 'level'
+          ? (p.kind === 'concept' ? '觀念（理論）' : `實作 · ${p.level || '未分級'}`)
+          : effectiveGroupMode === 'exam'
+            ? p.exam
+            : p.topic;
+      const arr = buckets.get(key);
+      if (arr) arr.push(p);
+      else buckets.set(key, [p]);
+    }
+    const entries = [...buckets.entries()].map(([key, list]) => ({key, title: key, items: list}));
+    if (effectiveGroupMode === 'level') {
+      entries.sort((a, b) => {
+        const aLv = a.key.replace(/^實作 · /, '').replace(/^觀念（理論）$/, '觀念');
+        const bLv = b.key.replace(/^實作 · /, '').replace(/^觀念（理論）$/, '觀念');
+        return (LEVEL_ORDER[aLv] || 99) - (LEVEL_ORDER[bLv] || 99);
+      });
+    } else if (effectiveGroupMode === 'exam') {
+      entries.sort((a, b) => b.key.localeCompare(a.key));
+    } else {
+      entries.sort((a, b) => b.items.length - a.items.length || a.key.localeCompare(b.key));
+    }
+    return entries;
+  }, [filtered, effectiveGroupMode]);
+
+  if (initialId) return <Workspace key={uid+'/'+initialId} pid={initialId} api={api} uid={uid} token={token}/>;
+
+  const activeAdvancedCount = [exam, topic, judge, progress, groupMode !== 'auto' ? groupMode : ''].filter(Boolean).length;
+  const hasAnyFilter = kind !== 'all' || Boolean(level || exam || topic || judge || progress || search || groupMode !== 'auto');
+
+  const selectKind = (next: 'all' | 'concept' | 'coding') => {
+    setKind(next);
+    if (next !== 'coding') setLevel('');
+    setExam('');
+    setTopic('');
+    setExpandedGroups({});
+  };
+
+  const selectCodingLevel = (lv: string) => {
+    setKind('coding');
+    setLevel(lv);
+    setExpandedGroups({});
+  };
+
+  const resetAll = () => {
+    setKind('all');
+    setLevel('');
+    setExam('');
+    setTopic('');
+    setJudge('');
+    setProgress('');
+    setSearch('');
+    setGroupMode('auto');
+    setExpandedGroups({});
+  };
+
+  const activeTags: {key: string; label: string; clear: () => void}[] = [];
+  if (kind !== 'all') activeTags.push({key: 'kind', label: `題型：${kind === 'concept' ? '觀念（理論）' : '實作'}`, clear: () => selectKind('all')});
+  if (level) activeTags.push({key: 'level', label: `難度：${level}`, clear: () => setLevel('')});
+  if (exam) activeTags.push({key: 'exam', label: `場次：${exam}`, clear: () => setExam('')});
+  if (topic) activeTags.push({key: 'topic', label: `主題：${topic}`, clear: () => setTopic('')});
+  if (judge) activeTags.push({key: 'judge', label: judge === 'ready' ? '可線上評測' : '僅範例試跑', clear: () => setJudge('')});
+  if (progress) activeTags.push({key: 'progress', label: progress === 'solved' ? '已完成' : '尚未完成', clear: () => setProgress('')});
+  if (search) activeTags.push({key: 'search', label: `關鍵字：${search}`, clear: () => setSearch('')});
+
+  return <section className="apcs">
+    <div className="apcs-heading">
+      <div>
+        <p className="eyebrow">APCS · PYTHON</p>
+        <h1>程式，一題一題練。</h1>
+        <p>依觀念（理論）與實作級別（初級／中級／中高級／高級）分組篩選，專注練最需要的題型。</p>
+      </div>
+      <a className="button" href="#practice/APCS">24 題原創練習 →</a>
+    </div>
     {error&&<p role="alert">{error}</p>}
-    <div className="apcs-stats"><div><strong>{items.filter(p=>p.kind==='concept').length}</strong>觀念題</div><div><strong>{items.filter(p=>p.kind==='coding').length}</strong>實作題</div><div><strong>{items.filter(p=>p.kind==='coding'&&p.judge_ready).length}</strong>可提交評測</div><div><strong>{items.filter(p=>p.progress?.solved).length}</strong>已完成</div></div>
-    <div className="apcs-filters"><label>題型<select aria-label="題型" value={kind} onChange={e=>setKind(e.target.value)}><option value="all">全部</option><option value="concept">觀念題</option><option value="coding">實作題</option></select></label>
-      <label>場次<select aria-label="場次" value={exam} onChange={e=>setExam(e.target.value)}><option value="">全部場次</option>{[...new Set(items.map(p=>p.exam))].sort().reverse().map(x=><option key={x}>{x}</option>)}</select></label>
-      <label>主題<select aria-label="主題" value={topic} onChange={e=>setTopic(e.target.value)}><option value="">全部主題</option>{[...new Set(items.map(p=>p.topic))].sort().map(x=><option key={x}>{x}</option>)}</select></label>
-      <label>進度<select aria-label="進度" value={progress} onChange={e=>setProgress(e.target.value)}><option value="">全部進度</option><option value="solved">已完成</option><option value="unsolved">尚未完成</option></select></label>
-      <label>搜尋題目<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="題名或主題"/></label></div>
-    <p className="muted">{filtered.length} 題 · 實作使用 Python 3。自建測資的判分不等同官方級分。</p>
+    <div className="apcs-stats">
+      <button type="button" className={kind === 'concept' ? 'apcs-stat-btn active' : 'apcs-stat-btn'} onClick={() => selectKind(kind === 'concept' ? 'all' : 'concept')}>
+        <strong>{conceptItems.length}</strong>觀念（理論）
+      </button>
+      <button type="button" className={kind === 'coding' && !level ? 'apcs-stat-btn active' : 'apcs-stat-btn'} onClick={() => selectKind(kind === 'coding' && !level ? 'all' : 'coding')}>
+        <strong>{codingItems.length}</strong>實作題
+      </button>
+      <button type="button" className={judge === 'ready' ? 'apcs-stat-btn active' : 'apcs-stat-btn'} onClick={() => { setKind('coding'); setJudge(judge === 'ready' ? '' : 'ready'); }}>
+        <strong>{codingItems.filter(p => p.judge_ready).length}</strong>可線上評測
+      </button>
+      <button type="button" className={progress === 'solved' ? 'apcs-stat-btn active' : 'apcs-stat-btn'} onClick={() => setProgress(progress === 'solved' ? '' : 'solved')}>
+        <strong>{normalized.filter(p => p.progress?.solved).length}</strong>已完成
+      </button>
+    </div>
+
+    <div className="apcs-toolbar">
+      <div className="apcs-primary-tabs" role="tablist" aria-label="APCS 主要分組">
+        <button type="button" role="tab" aria-selected={kind === 'all'} className={kind === 'all' ? 'apcs-pill active' : 'apcs-pill'} onClick={() => selectKind('all')}>
+          全部 <span>{normalized.length}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={kind === 'concept'} className={kind === 'concept' ? 'apcs-pill active' : 'apcs-pill'} onClick={() => selectKind('concept')}>
+          觀念（理論） <span>{conceptItems.length}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={kind === 'coding'} className={kind === 'coding' ? 'apcs-pill active' : 'apcs-pill'} onClick={() => selectKind('coding')}>
+          實作 <span>{codingItems.length}</span>
+        </button>
+      </div>
+
+      <div className="apcs-toolbar-actions">
+        <label className="apcs-search-box">
+          <Search size={15} />
+          <input aria-label="搜尋題目" value={search} onChange={e=>setSearch(e.target.value)} placeholder="搜尋題名、主題或級別"/>
+        </label>
+        <button
+          type="button"
+          className={filterOpen || activeAdvancedCount > 0 ? 'apcs-filter-trigger active' : 'apcs-filter-trigger'}
+          aria-expanded={filterOpen}
+          onClick={() => setFilterOpen(v => !v)}
+        >
+          <SlidersHorizontal size={15} />
+          詳細篩選
+          {activeAdvancedCount > 0 && <span className="apcs-filter-badge">{activeAdvancedCount}</span>}
+          {filterOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+        </button>
+      </div>
+    </div>
+
+    {kind === 'coding' && (
+      <div className="apcs-subbar" role="group" aria-label="實作難度分組">
+        <span className="apcs-subbar-label">實作分級</span>
+        <button type="button" className={!level ? 'apcs-subpill active' : 'apcs-subpill'} onClick={() => setLevel('')}>
+          全部實作 <span>{codingItems.length}</span>
+        </button>
+        {CODING_LEVELS.map(lv => (
+          <button
+            key={lv}
+            type="button"
+            className={level === lv ? 'apcs-subpill active' : 'apcs-subpill'}
+            onClick={() => setLevel(level === lv ? '' : lv)}
+          >
+            {lv} <span>{codingLevelCounts[lv] || 0}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          className={judge === 'ready' ? 'apcs-subpill accent active' : 'apcs-subpill accent'}
+          onClick={() => setJudge(judge === 'ready' ? '' : 'ready')}
+        >
+          僅看可線上評測
+        </button>
+      </div>
+    )}
+
+    {kind === 'concept' && conceptExamShortcuts.length > 0 && (
+      <div className="apcs-subbar" role="group" aria-label="觀念題場次分組">
+        <span className="apcs-subbar-label">觀念來源</span>
+        <button type="button" className={!exam ? 'apcs-subpill active' : 'apcs-subpill'} onClick={() => setExam('')}>
+          全部觀念 <span>{conceptItems.length}</span>
+        </button>
+        {conceptExamShortcuts.slice(0, 5).map(([ex, cnt]) => (
+          <button
+            key={ex}
+            type="button"
+            className={exam === ex ? 'apcs-subpill active' : 'apcs-subpill'}
+            onClick={() => setExam(exam === ex ? '' : ex)}
+          >
+            {ex} <span>{cnt}</span>
+          </button>
+        ))}
+      </div>
+    )}
+
+    {filterOpen && (
+      <section className="apcs-advanced-panel" aria-label="APCS 詳細篩選條件">
+        <div className="apcs-filters">
+          <label>題型
+            <select aria-label="題型" value={kind} onChange={e=>selectKind(e.target.value as 'all'|'concept'|'coding')}>
+              <option value="all">全部題型</option>
+              <option value="concept">觀念題（理論）</option>
+              <option value="coding">實作題</option>
+            </select>
+          </label>
+          <label>實作難度
+            <select
+              aria-label="實作難度"
+              value={level}
+              onChange={e => {
+                const v = e.target.value;
+                if (v) selectCodingLevel(v);
+                else setLevel('');
+              }}
+            >
+              <option value="">全部級別</option>
+              {CODING_LEVELS.map(lv => (
+                <option key={lv} value={lv}>{lv}（{codingLevelCounts[lv] || 0} 題）</option>
+              ))}
+            </select>
+          </label>
+          <label>場次
+            <select aria-label="場次" value={exam} onChange={e=>setExam(e.target.value)}>
+              <option value="">全部場次</option>
+              {availableExams.map(x=><option key={x} value={x}>{x}</option>)}
+            </select>
+          </label>
+          <label>主題
+            <select aria-label="主題" value={topic} onChange={e=>setTopic(e.target.value)}>
+              <option value="">全部主題</option>
+              {availableTopics.map(x=><option key={x} value={x}>{x}</option>)}
+            </select>
+          </label>
+          <label>評測狀態
+            <select aria-label="評測狀態" value={judge} onChange={e=>setJudge(e.target.value)}>
+              <option value="">全部狀態</option>
+              <option value="ready">可線上評測</option>
+              <option value="sample">僅範例試跑</option>
+            </select>
+          </label>
+          <label>進度
+            <select aria-label="進度" value={progress} onChange={e=>setProgress(e.target.value)}>
+              <option value="">全部進度</option>
+              <option value="solved">已完成</option>
+              <option value="unsolved">尚未完成</option>
+            </select>
+          </label>
+          <label>分組方式
+            <select aria-label="分組方式" value={groupMode} onChange={e=>setGroupMode(e.target.value as GroupMode)}>
+              <option value="auto">自動分組（推薦）</option>
+              <option value="level">依難度／理論實作分組</option>
+              <option value="exam">依場次分組</option>
+              <option value="topic">依主題分組</option>
+              <option value="flat">不折疊平鋪列表</option>
+            </select>
+          </label>
+        </div>
+        <div className="apcs-advanced-footer">
+          <span className="muted">可同時組合題型、實作級別、主題、場次與進度篩選。</span>
+          {hasAnyFilter && (
+            <button type="button" className="apcs-reset-btn" onClick={resetAll}>
+              <RotateCcw size={14} /> 重設全部條件
+            </button>
+          )}
+        </div>
+      </section>
+    )}
+
+    {activeTags.length > 0 && (
+      <div className="apcs-active-tags" aria-label="已套用的篩選條件">
+        {activeTags.map(tag => (
+          <button key={tag.key} type="button" className="apcs-active-chip" onClick={tag.clear}>
+            {tag.label} <X size={13} />
+          </button>
+        ))}
+        <button type="button" className="apcs-clear-all" onClick={resetAll}>清除全部</button>
+      </div>
+    )}
+
+    <p className="muted">共 {filtered.length} 題符合條件 · 實作使用 Python 3。自建測資的判分不等同官方級分。</p>
     {loaded&&!items.length&&<p>此帳號目前沒有可存取的歷屆題目，仍可使用原創練習。</p>}
-    <div className="apcs-list">{filtered.map(p=><a href={'#apcs/'+p.id} className="apcs-card" key={p.id}><div><span className="apcs-badge">{p.kind==='concept'?'觀念':'實作'}</span><span className="muted">{p.exam} · {p.language}</span></div><h2>{p.title}</h2><p>{p.topic}</p><div className="apcs-card-bottom"><span>{p.judge_label}</span><span>{p.progress?.solved?'✓ 已完成':p.progress?.attempts?'練習中':'開始練習 →'}</span></div></a>)}</div>
+    {loaded&&items.length>0&&filtered.length===0&&(
+      <div className="apcs-empty">
+        <p>目前篩選條件沒有符合的題目。</p>
+        <button type="button" onClick={resetAll}>清除篩選，查看全部 APCS 題目</button>
+      </div>
+    )}
+
+    <div className="apcs-groups">
+      {grouped.map(group => {
+        const shouldTruncate = grouped.length > 1 && group.items.length > PREVIEW_LIMIT && !expandedGroups[group.key];
+        const visibleItems = shouldTruncate ? group.items.slice(0, PREVIEW_LIMIT) : group.items;
+        const solvedCount = group.items.filter(p => p.progress?.solved).length;
+        const rawLevel = group.key.replace(/^實作 · /, '');
+        const canFocusLevel = effectiveGroupMode === 'level' && grouped.length > 1;
+        return (
+          <section className="apcs-group-section" key={group.key}>
+            {effectiveGroupMode !== 'flat' && (
+              <div className="apcs-group-header">
+                <div className="apcs-group-title">
+                  <h2>{group.title}</h2>
+                  <span className="apcs-group-count">{group.items.length} 題 · 已完成 {solvedCount} 題</span>
+                </div>
+                <div className="apcs-group-actions">
+                  {canFocusLevel && (
+                    <button
+                      type="button"
+                      className="apcs-group-link"
+                      onClick={() => {
+                        if (group.key === '觀念（理論）') selectKind('concept');
+                        else selectCodingLevel(rawLevel);
+                      }}
+                    >
+                      只看此分組 →
+                    </button>
+                  )}
+                  {grouped.length > 1 && group.items.length > PREVIEW_LIMIT && (
+                    <button
+                      type="button"
+                      className="apcs-group-toggle"
+                      onClick={() => setExpandedGroups(prev => ({...prev, [group.key]: !prev[group.key]}))}
+                    >
+                      {expandedGroups[group.key] ? '收合' : `展開全部 ${group.items.length} 題`}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            <div className="apcs-list">
+              {visibleItems.map(p => (
+                <a href={'#apcs/'+p.id} className="apcs-card" key={p.id}>
+                  <div className="apcs-card-top">
+                    <span className="apcs-badge">{p.kind==='concept'?'觀念':'實作'}</span>
+                    {p.kind === 'coding' && p.level && (
+                      <span className={`apcs-level-badge ${LEVEL_CLASS[p.level] || ''}`}>{p.level}</span>
+                    )}
+                    <span className="muted">{p.exam}{p.language ? ` · ${p.language}` : ''}</span>
+                  </div>
+                  <h3>{p.title}</h3>
+                  <p>{p.topic}</p>
+                  <div className="apcs-card-bottom">
+                    <span>{p.judge_label}</span>
+                    <span>{p.progress?.solved?'✓ 已完成':p.progress?.attempts?'練習中':'開始練習 →'}</span>
+                  </div>
+                </a>
+              ))}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+
     {inventory.notes&&<details className="apcs-inventory"><summary>收錄範圍與待補項目</summary>{inventory.notes.map((n:string)=><p key={n}>{n}</p>)}<p>核對日期：{inventory.as_of}</p>{inventory.missing?.map((m:any,i:number)=><p key={i}>{m.id}：{m.reason}</p>)}</details>}
   </section>;
 }
@@ -88,7 +513,8 @@ function Workspace({pid,api,uid,token}:{pid:string;api:Api;uid:string;token:stri
     try{await save();const r=await apiRef.current(`/apcs/problems/${pid}/submissions`,{method:'POST',body:JSON.stringify({...payload,request_id:request.current.id})});setCurrent(r);setHistory(h=>[r,...h.filter(x=>x.id!==r.id)]);request.current=null}catch(e:any){setError(e.message)}finally{setBusy(false)}
   };
   if(!p)return <section className="apcs"><a href="#apcs">← 題庫</a><p role={error?'alert':'status'}>{error||'載入題目…'}</p></section>;
-  return <section className="apcs"><a href="#apcs" onClick={()=>{void save()}}>← APCS 題庫</a><div className="apcs-heading"><div><p className="eyebrow">{p.exam} · {p.language}</p><h1>{p.title}</h1><p>{p.topic} · {p.judge_label}</p></div></div>
+  const lv = inferLevel(p);
+  return <section className="apcs"><a href="#apcs" onClick={()=>{void save()}}>← APCS 題庫</a><div className="apcs-heading"><div><p className="eyebrow">{p.kind === 'concept' ? '觀念（理論）' : `實作 · ${lv}`} · {p.exam} · {p.language}</p><h1>{p.title}</h1><p>{p.topic} · {p.judge_label}</p></div></div>
     {error&&<p role="alert" className="notice error">{error}</p>}
     <div className="apcs-workspace"><article className="apcs-statement"><Markdown text={p.body}/>{p.assets?.map(a=><Asset key={a.index} pid={pid} {...a} token={token}/>)}<details><summary>題目來源與核對狀態</summary><p>{p.content_status}</p>{p.sources.map(s=><p key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.label}</a></p>)}</details></article>
     <aside className="apcs-editor">{p.kind==='coding'?<><div className="apcs-editor-title"><h2>Python 3</h2><span role="status">{saveStatus}</span></div><label htmlFor="apcs-code">你的程式</label><textarea id="apcs-code" spellCheck={false} value={code} onChange={e=>change(e.target.value)} onKeyDown={e=>{if(e.key==='Tab'){e.preventDefault();const t=e.currentTarget;const start=t.selectionStart;const end=t.selectionEnd;change(code.slice(0,start)+'    '+code.slice(end));requestAnimationFrame(()=>{t.selectionStart=t.selectionEnd=start+4})}}}/><div className="apcs-actions"><button onClick={()=>void save(true)}>儲存本機稿</button><button disabled={busy||!code.trim()||!p.samples?.length} onClick={()=>void submit('sample')}>範例試跑</button><button className="primary" disabled={busy||!code.trim()||!p.judge_ready} onClick={()=>void submit('judge')}>提交評測</button></div><p className="muted">{p.judge_ready?'以 Study 測資判分，不換算官方級分。':'測資尚待核對，目前提供範例試跑；通過範例不計整題完成。'}</p></>:<><h2>第 {p.title.match(/第 (\d+) 題/)?.[1]} 題作答</h2><fieldset><legend>選擇答案</legend>{p.options?.map(o=><label className="apcs-option" key={o}><input type="radio" name="answer" checked={answer===o} onChange={()=>setAnswer(o)}/>{o}</label>)}</fieldset><button className="primary" disabled={!answer||busy} onClick={()=>void submit('concept')}>交卷並檢討</button></>}

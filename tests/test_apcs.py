@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.testclient import TestClient
 
-from apcs import digest, import_bank, init_schema, install
+from apcs import digest, import_bank, init_schema, install, problem_level
 from apcs_worker import evaluate, process_one
 
 
@@ -139,3 +139,17 @@ def test_authored_refresh_preserves_other_apcs(tmp_path,monkeypatch):
     path.write_text(json.dumps({'questions':[p], 'papers':[]}));monkeypatch.setattr(authored,'CATALOG',path)
     authored.main();first=path.read_bytes();authored.main();assert path.read_bytes()==first
     assert p in json.loads(first)['questions']
+
+
+def test_problem_level_classification(api):
+    items=api.get('/study/api/apcs/problems',headers={'Authorization':'1'}).json()['problems']
+    levels={p['id']:p['level'] for p in items}
+    assert levels=={'fixture-concept':'觀念','fixture-code':'初級'}
+    assert problem_level({'kind':'concept','title':'任一觀念'})=='觀念'
+    assert problem_level({'kind':'coding','title':'成績指標 (APCS 2016-03 中級)','exam':'2016-03','number':1})=='中級'
+    assert problem_level({'kind':'coding','title':'線段覆蓋長度 (APCS 2016-03 中高級)','exam':'2016-03','number':3})=='中高級'
+    assert problem_level({'kind':'coding','title':'血緣關係 (APCS 2016-03 高級)','exam':'2016-03','number':4})=='高級'
+    assert problem_level({'kind':'coding','title':'1. 分糖果','exam':'2026-01-b','number':1})=='初級'
+    assert problem_level({'kind':'coding','title':'1. 彗星撞擊','exam':'2025-10-m','number':1})=='中級'
+    assert problem_level({'kind':'coding','title':'1. 比例分割','exam':'2026-03-mh','number':1})=='中高級'
+    assert problem_level({'kind':'coding','title':'1. 步道規劃','exam':'2026-03-h','number':1})=='高級'
