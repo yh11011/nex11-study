@@ -34,6 +34,7 @@ import {
   Smartphone,
   QrCode,
   SlidersHorizontal,
+  FileText,
 } from "lucide-react";
 import { MathText } from "./MathText";
 import "katex/dist/katex.min.css";
@@ -41,6 +42,7 @@ import "./style.css";
 const Library = React.lazy(() => import("./Library").then(m => ({default:m.Library})));
 const Apcs = React.lazy(() => import("./Apcs").then(m => ({default:m.Apcs})));
 const Notes = React.lazy(() => import("./Notes").then(m => ({default:m.Notes})));
+import { GsatPractice, TermPaperPicker, type ExamPaper } from "./GsatPractice";
 import { Motorcycle } from "./Motorcycle";
 import { Mcp } from "./Mcp";
 import { InstallPrompt } from "./InstallPrompt";
@@ -53,10 +55,18 @@ type Question = {
   id: string;
   source_id: string;
   subject: string;
+  sub_subject?: string;
   year: number;
   exam?: number;
   semester?: number;
   number: string;
+  display_number?: string;
+  section_title?: string;
+  paper_id?: string;
+  paper_title?: string;
+  paper_order?: number;
+  exam_track?: "term" | "gsat" | "apcs" | "motorcycle";
+  language?: string;
   kind: string;
   concept: string;
   body: string;
@@ -110,13 +120,13 @@ type Session = {
   questions: Question[];
   drafts: Record<string, Work>;
   attempts: Attempt[];
-  filters: { subject: string };
+  filters: { subject: string; track?: string; mode?: string; paper_id?: string; paper_title?: string };
 };
 type Summary = {
   completed?: boolean;
   id: string;
   questions: string[];
-  filters: { subject: string };
+  filters: { subject: string; track?: string; mode?: string; paper_title?: string };
   submitted: number;
   created: number;
 };
@@ -383,7 +393,8 @@ function App() {
                     home: "學習首頁",
                     apcs: "APCS 題庫",
                     ctf: "CTF 資安",
-                    gsat: "學測原卷",
+                    gsat: "學測刷題",
+                    "gsat-archive": "學測原卷備查",
                     term: "段考原卷",
                     information: "資訊類",
                     motorcycle: "機車筆試",
@@ -421,7 +432,8 @@ function App() {
               </div>
             )}
             {active === "term" && <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"term"} track="term" initialId={routeParts[1]} initialQuery={routeQuery} api={api} token={token}/></React.Suspense>}
-            {active === "gsat" && (access?.gsat ? <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"gsat"} track="gsat" initialQuery={routeQuery} api={api} token={token}/></React.Suspense> : <p>此帳號沒有可存取的學測資料。</p>)}
+            {active === "gsat" && (access?.gsat ? <React.Suspense fallback={<p role="status">正在載入學測題庫…</p>}><GsatPractice key={token+"gsat"} api={api} initialQuery={routeQuery} onNavigate={navigate}/></React.Suspense> : <p>此帳號沒有可存取的學測資料。</p>)}
+            {active === "gsat-archive" && (access?.gsat ? <React.Suspense fallback={<p role="status">正在載入原卷備查…</p>}><Library key={token+"gsat-archive"} track="gsat" initialQuery={routeQuery} api={api} token={token}/></React.Suspense> : <p>此帳號沒有可存取的學測資料。</p>)}
             {active === "ctf" && <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"ctf"} track="ctf" initialQuery={routeQuery} api={api} token={token} /></React.Suspense>}
             {active === "motorcycle" && <Motorcycle key={uid} api={api} />}
             {active === "mcp" && <Mcp key={uid} api={api} />}
@@ -492,19 +504,21 @@ function Login({
   const [name, setName] = useState(""),
     [password, setPassword] = useState(""),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [mode, setMode] = useState<"login" | "register">("login");
+  const registering = mode === "register";
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError("");
     try {
-      const r = await fetch("/study/api/login", {
+      const r = await fetch(registering ? "/study/api/register" : "/study/api/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username_or_email: name, password }),
       });
       const b = await r.json();
-      if (!r.ok) throw new Error(b.detail || "登入失敗");
+      if (!r.ok) throw new Error(b.detail || (registering ? "註冊失敗" : "登入失敗"));
       onLogin(b.access_token);
     } catch (e) {
       setError((e as Error).message);
@@ -547,7 +561,7 @@ function Login({
         </>
       )}
       <form onSubmit={submit}>
-        <h2>使用 nex11 帳號登入</h2>
+        <h2>{registering ? "註冊 nex11 帳號" : "使用 nex11 帳號登入"}</h2>
         <label>
           帳號或 Email
           <input
@@ -558,10 +572,11 @@ function Login({
           />
         </label>
         <label>
-          密碼
+          {registering ? "密碼（至少 8 個字元）" : "密碼"}
           <input
             type="password"
-            autoComplete="current-password"
+            autoComplete={registering ? "new-password" : "current-password"}
+            minLength={registering ? 8 : undefined}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
@@ -573,7 +588,21 @@ function Login({
           </p>
         )}
         <button className="primary" disabled={busy}>
-          {busy ? "登入中…" : "進入 Study"} <ArrowRight size={17} />
+          {busy
+            ? registering ? "註冊中…" : "登入中…"
+            : registering ? "註冊並進入 Study" : "進入 Study"}{" "}
+          <ArrowRight size={17} />
+        </button>
+        <button
+          type="button"
+          className="guest-login-btn"
+          disabled={busy}
+          onClick={() => {
+            setMode(registering ? "login" : "register");
+            setError("");
+          }}
+        >
+          {registering ? "已有帳號？改為登入" : "沒有帳號？註冊新帳號"}
         </button>
         <div className="login-divider">
           <span>或</span>
@@ -849,26 +878,41 @@ function Practice({
   const [subject, setSubject] = useState(
       decodeURIComponent(route.split("/")[1] || "數學 A"),
     ),
+    [practiceTab, setPracticeTab] = useState<"custom" | "paper">("custom"),
     [concept, setConcept] = useState(""),
     [selection, setSelection] = useState<"exam" | "concept" | "unit">("exam"),
     [unitId, setUnitId] = useState(""),
     [exam, setExam] = useState(""),
     [semester, setSemester] = useState(""),
     [year, setYear] = useState(""),
-    [count, setCount] = useState(10),
+    [interactionKind, setInteractionKind] = useState(""),
+    [count, setCount] = useState<5 | 10 | 20 | 30>(10),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   useEffect(() => {
     setSubject(decodeURIComponent(route.split("/")[1] || "數學 A"));
     setSemester("");
     setUnitId("");
+    setInteractionKind("");
     const routeConcept = decodeURIComponent(route.split("/")[2] || "");
     setConcept(routeConcept);
     setSelection(routeConcept || route.split("/")[1] === "APCS" ? "concept" : "exam");
-  }, [route]);
+    if (mode === "review" || route.split("/")[1] === "APCS") setPracticeTab("custom");
+  }, [route, mode]);
   const subjectInfo = catalog?.subjects.find((s) => s.name === subject);
   const isApcs = subject === "APCS";
   const selectedExam = exam && subjectInfo?.exams.includes(Number(exam)) ? exam : "";
+  async function startPaper(paper: ExamPaper) {
+    const s = await api("/sessions", {
+      method: "POST",
+      body: JSON.stringify({
+        track: "term",
+        mode: "paper",
+        paper_id: paper.id,
+      }),
+    });
+    navigate("session/" + s.id);
+  }
   async function start(recommended = false) {
     setBusy(true);
     setError("");
@@ -876,9 +920,11 @@ function Practice({
       const s = await api("/sessions", {
         method: "POST",
         body: JSON.stringify({
+          track: "term",
           subject,
           concept: selection === "concept" ? concept : "",
           unit_id: selection === "unit" ? Number(unitId) : 0,
+          interaction_kind: interactionKind,
           exam: !isApcs && selection === "exam" ? Number(selectedExam) : 0,
           year: Number(year),
           semester: isApcs ? 0 : Number(semester),
@@ -904,8 +950,39 @@ function Practice({
       <p className="lead">
         {mode === "review"
           ? "從最近仍答錯、部分正確或不確定的題目開始。"
-          : "依自己的進度選擇；作答時可自由切題，整組交卷後集中檢討。"}
+          : "支援「條件篩選抽題」與「整份考卷依原卷順序作答」；作答時可自由切題，整組交卷後集中檢討。"}
       </p>
+      {mode === "practice" && !isApcs && (
+        <div className="practice-mode-tabs" role="tablist" aria-label="段考練習模式">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={practiceTab === "custom"}
+            className={practiceTab === "custom" ? "mode-tab active" : "mode-tab"}
+            onClick={() => setPracticeTab("custom")}
+          >
+            <SlidersHorizontal size={16} />
+            條件篩選抽題
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={practiceTab === "paper"}
+            className={practiceTab === "paper" ? "mode-tab active" : "mode-tab"}
+            onClick={() => setPracticeTab("paper")}
+          >
+            <FileText size={16} />
+            整份考卷（原考卷順序）
+          </button>
+        </div>
+      )}
+      {practiceTab === "paper" && mode === "practice" && !isApcs ? (
+        <section className="panel practice-panel">
+          <h2>選擇段考考卷，依原考卷順序寫完整份</h2>
+          <p><a href="#term">閱讀全部段考原卷與逐題索引 →</a></p>
+          <TermPaperPicker api={api} initialSubject={subject} onStartPaper={startPaper} />
+        </section>
+      ) : (
       <section className="panel practice-panel">
         <h2>安排一組練習</h2>
         {isApcs ? <p><a href="#apcs">前往 APCS 歷屆觀念與實作題庫（含 Python 線上評測） →</a></p> : <p><a href="#term">閱讀全部段考原卷與逐題索引 →</a></p>}
@@ -975,11 +1052,27 @@ function Practice({
               ))}
             </select>
           </label>
+          {!isApcs && (
+            <label>
+              題型篩選
+              <select
+                aria-label="題型篩選"
+                value={interactionKind}
+                onChange={(e) => setInteractionKind(e.target.value)}
+              >
+                <option value="">全部題型</option>
+                <option value="single">單選題</option>
+                <option value="multiple">多選題</option>
+                <option value="fill">填充／選填題</option>
+                <option value="essay">非選／申論題</option>
+              </select>
+            </label>
+          )}
         </div>
         {!isApcs && selection === "unit" && <p className="muted">依文章與學習內容分類，同一題可屬於多個單元。{subjectInfo?.unclassified ? `另有 ${subjectInfo.unclassified} 題待分類，可選全部或使用其他選題方式。` : ""}</p>}
         <label>這次練習幾題？</label>
         <div className="count-options">
-          {[5, 10, 20].map((n) => (
+          {([5, 10, 20, 30] as const).map((n) => (
             <button
               key={n}
               className={n === count ? "selected" : ""}
@@ -1013,6 +1106,7 @@ function Practice({
           )}
         </div>
       </section>
+      )}
     </>
   );
 }
@@ -1164,7 +1258,15 @@ function SessionPage({sid, token, uid, api, updated}: {
         <button className="primary" onClick={() => startReview()}>開始檢討 <ArrowRight size={16} /></button>
         <button className="secondary" onClick={() => startReview(true)}>查看全部已答題</button>
         <button className="secondary" onClick={() => navigate('analytics')}>查看學習分析</button>
-        <button className="secondary" onClick={() => navigate(session.filters.subject === '機車筆試' ? 'motorcycle' : 'practice/' + session.filters.subject)}>{session.filters.subject === '機車筆試' ? '查看弱點與下一步' : '再練一組'}</button>
+        <button className="secondary" onClick={() => navigate(
+          session.filters.subject === '機車筆試'
+            ? 'motorcycle'
+            : session.filters.track === 'gsat'
+              ? 'gsat'
+              : session.filters.track === 'apcs'
+                ? 'apcs?kind=concept'
+                : 'practice/' + session.filters.subject
+        )}>{session.filters.subject === '機車筆試' ? '查看弱點與下一步' : session.filters.track === 'gsat' ? '返回學測刷題' : '再練一組'}</button>
       </div>
     </section>;
   }
@@ -1172,15 +1274,23 @@ function SessionPage({sid, token, uid, api, updated}: {
   const attempt = session.attempts.find(a => a.question_id === current?.id);
   const reviewing = view === 'review';
   const length = reviewing ? reviewIds.length : session.questions.length;
+  const isPaperMode = session.filters.mode === 'paper' || Boolean(session.filters.paper_id);
+  const sessionHeading = session.filters.paper_title
+    ? `${session.filters.paper_title}${reviewing ? ' · 檢討' : ' · 整份考卷'}`
+    : `${session.filters.subject}${reviewing ? '檢討' : '練習'}`;
   return <>
-    <div className="session-title"><div><h1>{session.filters.subject}{reviewing ? '檢討' : '練習'}</h1></div>
+    <div className="session-title"><div><h1>{sessionHeading}</h1></div>
       {reviewing && <div className="actions"><button className="secondary" disabled={reviewBusy} onClick={() => startReview(!reviewAll)}>{reviewAll ? '只看錯題與待自評' : '查看全部已答題'}</button><button className="secondary" disabled={reviewBusy} onClick={() => setView('summary')}>回到成果</button></div>}
     </div>
-    <div className="progress-meta"><span>{length ? `第 ${index + 1} / ${length} 題` : '沒有需要檢討的題目'}</span><span>{reviewing ? '← → 切換檢討題目' : `已填答 ${answered} / ${session.questions.length} 題`}</span></div>
+    <div className="progress-meta"><span>{length ? `第 ${index + 1} / ${length} 題${isPaperMode && current?.section_title ? ` · ${current.section_title}` : ''}` : '沒有需要檢討的題目'}</span><span>{reviewing ? '← → 切換檢討題目' : `已填答 ${answered} / ${session.questions.length} 題`}</span></div>
     <div className="progress-track"><span style={{width: `${answered / session.questions.length * 100}%`}} /></div>
-    {!reviewing && <div className="question-nav">{session.questions.map((q, i) => <button key={q.id} title={`第 ${i + 1} 題`} aria-label={`前往第 ${i + 1} 題`} aria-current={index === i ? 'step' : undefined}
-      disabled={busy || retry} className={(index === i ? 'current ' : '') + (session.attempts.some(a => a.question_id === q.id) || hasAnswer(drafts.works[q.id]) ? 'done' : '')}
-      onClick={() => setIndex(i)}>{i + 1}</button>)}</div>}
+    {!reviewing && <div className="question-nav">{session.questions.map((q, i) => {
+      const rawNum = isPaperMode ? (q.display_number || q.number || String(i + 1)) : String(i + 1);
+      const navLabel = rawNum.replace(/^0+(?=\d)/, '');
+      return <button key={q.id} title={`第 ${navLabel} 題`} aria-label={`前往第 ${i + 1} 題`} aria-current={index === i ? 'step' : undefined}
+        disabled={busy || retry} className={(index === i ? 'current ' : '') + (session.attempts.some(a => a.question_id === q.id) || hasAnswer(drafts.works[q.id]) ? 'done' : '')}
+        onClick={() => setIndex(i)}>{navLabel}</button>;
+    })}</div>}
     {!reviewing && !!drafts.errors.length && <div className="notice error" role="alert">{drafts.errors[0]} 答案仍保留於本頁。</div>}
     <div ref={swipeRef} className="session-swipe-area">
       {current && <QuestionWork key={current.id + token + view} q={current} sid={sid} token={token} api={api}
@@ -1273,13 +1383,13 @@ function SecureImage({
           </span>
         </button>
       ) : (
-        <div className="image-loading">原題載入中…</div>
+        <div className="image-loading">題目附圖載入中…</div>
       )}
       {zoom && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="原題放大"
+          aria-label="題目附圖放大"
           className="image-modal"
           onClick={() => setZoom(false)}
         >
@@ -1652,14 +1762,15 @@ function QuestionWork({q, sid, token, api, work, attempt, reviewing, locked, onW
     <div className="work-grid" ref={workElement}>
       <section className="panel question-panel" tabIndex={-1}>
         <div className="question-tags">
-          <span>{yearLabel(q.year, q.subject)}</span>
+          <span>{q.exam_track === "gsat" ? `${q.year} 學測` : q.exam_track === "apcs" ? `APCS ${q.year || ""}`.trim() : yearLabel(q.year, q.subject)}</span>
+          {q.sub_subject && <span>{q.sub_subject}</span>}
           <span>{interactionLabels[q.question_type || ''] || q.question_type || interactionLabels[parsed.interactionKind] || labels[q.kind]}</span>
           {q.difficulty && (
             <span className="difficulty-tag" title={cleanDifficultyTooltip(q.difficulty)}>
               {formatDifficulty(q.difficulty)}
             </span>
           )}
-          <span>第 {q.number} 題</span>
+          <span>第 {q.display_number || q.number} 題</span>
           <button
             type="button"
             className="question-feedback-trigger"
@@ -1691,7 +1802,7 @@ function QuestionWork({q, sid, token, api, work, attempt, reviewing, locked, onW
                 key={i}
                 token={token}
                 url={`/study/api/media/${q.id}/question/${i}`}
-                alt={`第 ${q.number} 題原卷圖 ${i + 1}`}
+                alt={`第 ${q.display_number || q.number} 題題目附圖 ${i + 1}`}
               />
             ))}
           </div>

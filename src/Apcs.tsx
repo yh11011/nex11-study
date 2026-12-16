@@ -8,7 +8,7 @@ import {IdeCodeBlock} from './MathText';
 import './apcs.css';
 
 type Api = (path:string, init?:RequestInit)=>Promise<any>;
-type Problem = {id:string;version:string;title:string;kind:'coding'|'concept';level?:string;exam:string;number?:number;topic:string;language:string;body:string;options?:string[];samples?:{input:string;output:string}[];assets?:{index:number;name:string}[];judge_ready:boolean;judge_label:string;content_status:string;sources:{url:string;label:string}[];progress?:{attempts:number;solved:number};draft?:{code:string;revision:number};history?:Submission[]};
+type Problem = {id:string;version:string;title:string;kind:'coding'|'concept';level?:string;exam:string;number?:number;topic:string;language:string;body:string;options?:string[];choices?:{label:string;value:string;text:string}[];samples?:{input:string;output:string}[];assets?:{index:number;name:string}[];judge_ready:boolean;judge_label:string;content_status:string;sources:{url:string;label:string}[];progress?:{attempts:number;solved:number};draft?:{code:string;revision:number};history?:Submission[]};
 type Submission = {id:string;state:string;mode:string;created:number;code?:string;result:{verdict?:string;passed?:number;total?:number;scope?:string;correct?:string;explanation?:string;samples?:{verdict:string;stdout:string;stderr:string;expected:string}[]}};
 type GroupMode = 'auto' | 'level' | 'exam' | 'topic' | 'flat';
 
@@ -56,6 +56,8 @@ function Result({s}:{s:Submission}) {
 export function Apcs({api,uid,token,initialId,initialQuery}:{api:Api;uid:string;token:string;initialId?:string;initialQuery?:string}) {
   const apiRef=useRef(api);apiRef.current=api;
   const [items,setItems]=useState<Problem[]>([]);const [inventory,setInventory]=useState<any>({});const [error,setError]=useState('');
+  const [conceptPapers,setConceptPapers]=useState<{id:string;variant:string;title:string;ready_count:number}[]>([]);
+  const [startingPaper,setStartingPaper]=useState('');
   const [kind,setKind]=useState<'all'|'concept'|'coding'>('all');
   const [level,setLevel]=useState('');
   const [exam,setExam]=useState('');
@@ -101,8 +103,26 @@ export function Apcs({api,uid,token,initialId,initialQuery}:{api:Api;uid:string;
     }
   }, [initialQuery]);
 
-  const refresh=()=>apiRef.current('/apcs/problems').then(r=>{setItems(r.problems);setInventory(r.inventory);setLoaded(true)}).catch(e=>setError(e.message));
+  const refresh=()=>Promise.all([
+    apiRef.current('/apcs/problems'),
+    apiRef.current('/papers?track=apcs').catch(()=>({papers:[]})),
+  ]).then(([r,p])=>{setItems(r.problems);setInventory(r.inventory);setConceptPapers(p.papers||[]);setLoaded(true)}).catch(e=>setError(e.message));
   useEffect(()=>{void refresh()},[uid,initialId]);
+
+  const startConceptPaper = async (paperId: string) => {
+    setStartingPaper(paperId);
+    setError('');
+    try {
+      const s = await apiRef.current('/sessions', {
+        method: 'POST',
+        body: JSON.stringify({ track: 'apcs', mode: 'paper', paper_id: paperId }),
+      });
+      location.hash = 'session/' + s.id;
+    } catch (e: any) {
+      setError(e.message);
+      setStartingPaper('');
+    }
+  };
 
   const normalized = useMemo(() => items.map(p => ({...p, level: inferLevel(p)})), [items]);
   const conceptItems = useMemo(() => normalized.filter(p => p.kind === 'concept'), [normalized]);
@@ -316,6 +336,19 @@ export function Apcs({api,uid,token,initialId,initialQuery}:{api:Api;uid:string;
             {ex} <span>{cnt}</span>
           </button>
         ))}
+        {exam && (() => {
+          const matchedPaper = conceptPapers.find(cp => cp.variant === exam);
+          return matchedPaper ? (
+            <button
+              type="button"
+              className="apcs-subpill accent active"
+              disabled={Boolean(startingPaper)}
+              onClick={() => void startConceptPaper(matchedPaper.id)}
+            >
+              {startingPaper === matchedPaper.id ? '開啟整卷中…' : `整份 ${exam} 互動刷題（${matchedPaper.ready_count} 題）→`}
+            </button>
+          ) : null;
+        })()}
       </div>
     )}
 
@@ -428,6 +461,19 @@ export function Apcs({api,uid,token,initialId,initialQuery}:{api:Api;uid:string;
                   <span className="apcs-group-count">{group.items.length} 題 · 已完成 {solvedCount} 題</span>
                 </div>
                 <div className="apcs-group-actions">
+                  {effectiveGroupMode === 'exam' && (() => {
+                    const matchedPaper = conceptPapers.find(cp => cp.variant === group.key);
+                    return matchedPaper ? (
+                      <button
+                        type="button"
+                        className="apcs-group-toggle"
+                        disabled={Boolean(startingPaper)}
+                        onClick={() => void startConceptPaper(matchedPaper.id)}
+                      >
+                        {startingPaper === matchedPaper.id ? '載入中…' : `整卷順序刷題（${matchedPaper.ready_count} 題）→`}
+                      </button>
+                    ) : null;
+                  })()}
                   {canFocusLevel && (
                     <button
                       type="button"
@@ -516,8 +562,8 @@ function Workspace({pid,api,uid,token}:{pid:string;api:Api;uid:string;token:stri
   const lv = inferLevel(p);
   return <section className="apcs"><a href="#apcs" onClick={()=>{void save()}}>← APCS 題庫</a><div className="apcs-heading"><div><p className="eyebrow">{p.kind === 'concept' ? '觀念（理論）' : `實作 · ${lv}`} · {p.exam} · {p.language}</p><h1>{p.title}</h1><p>{p.topic} · {p.judge_label}</p></div></div>
     {error&&<p role="alert" className="notice error">{error}</p>}
-    <div className="apcs-workspace"><article className="apcs-statement"><Markdown text={p.body}/>{p.assets?.map(a=><Asset key={a.index} pid={pid} {...a} token={token}/>)}<details><summary>題目來源與核對狀態</summary><p>{p.content_status}</p>{p.sources.map(s=><p key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.label}</a></p>)}</details></article>
-    <aside className="apcs-editor">{p.kind==='coding'?<><div className="apcs-editor-title"><h2>Python 3</h2><span role="status">{saveStatus}</span></div><label htmlFor="apcs-code">你的程式</label><textarea id="apcs-code" spellCheck={false} value={code} onChange={e=>change(e.target.value)} onKeyDown={e=>{if(e.key==='Tab'){e.preventDefault();const t=e.currentTarget;const start=t.selectionStart;const end=t.selectionEnd;change(code.slice(0,start)+'    '+code.slice(end));requestAnimationFrame(()=>{t.selectionStart=t.selectionEnd=start+4})}}}/><div className="apcs-actions"><button onClick={()=>void save(true)}>儲存本機稿</button><button disabled={busy||!code.trim()||!p.samples?.length} onClick={()=>void submit('sample')}>範例試跑</button><button className="primary" disabled={busy||!code.trim()||!p.judge_ready} onClick={()=>void submit('judge')}>提交評測</button></div><p className="muted">{p.judge_ready?'以 Study 測資判分，不換算官方級分。':'測資尚待核對，目前提供範例試跑；通過範例不計整題完成。'}</p></>:<><h2>第 {p.title.match(/第 (\d+) 題/)?.[1]} 題作答</h2><fieldset><legend>選擇答案</legend>{p.options?.map(o=><label className="apcs-option" key={o}><input type="radio" name="answer" checked={answer===o} onChange={()=>setAnswer(o)}/>{o}</label>)}</fieldset><button className="primary" disabled={!answer||busy} onClick={()=>void submit('concept')}>交卷並檢討</button></>}
+    <div className="apcs-workspace"><article className="apcs-statement"><Markdown text={p.body}/>{p.kind==='coding'&&p.assets?.map(a=><Asset key={a.index} pid={pid} {...a} token={token}/>)}<details><summary>題目來源與核對狀態</summary><p>{p.content_status}</p>{p.sources.map(s=><p key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.label}</a></p>)}</details></article>
+    <aside className="apcs-editor">{p.kind==='coding'?<><div className="apcs-editor-title"><h2>Python 3</h2><span role="status">{saveStatus}</span></div><label htmlFor="apcs-code">你的程式</label><textarea id="apcs-code" spellCheck={false} value={code} onChange={e=>change(e.target.value)} onKeyDown={e=>{if(e.key==='Tab'){e.preventDefault();const t=e.currentTarget;const start=t.selectionStart;const end=t.selectionEnd;change(code.slice(0,start)+'    '+code.slice(end));requestAnimationFrame(()=>{t.selectionStart=t.selectionEnd=start+4})}}}/><div className="apcs-actions"><button onClick={()=>void save(true)}>儲存本機稿</button><button disabled={busy||!code.trim()||!p.samples?.length} onClick={()=>void submit('sample')}>範例試跑</button><button className="primary" disabled={busy||!code.trim()||!p.judge_ready} onClick={()=>void submit('judge')}>提交評測</button></div><p className="muted">{p.judge_ready?'以 Study 測資判分，不換算官方級分。':'測資尚待核對，目前提供範例試跑；通過範例不計整題完成。'}</p></>:<><h2>第 {p.title.match(/第 (\d+) 題/)?.[1] || p.number || ''} 題作答</h2><fieldset><legend>選擇答案</legend>{(p.choices?.length ? p.choices : (p.options||[]).map(o=>({label:o,value:o,text:''}))).map(ch=><label className={`apcs-option ${answer===ch.value?'selected':''}`} key={ch.value}><input type="radio" name="answer" checked={answer===ch.value} onChange={()=>setAnswer(ch.value)}/><span className="apcs-opt-badge">{ch.label}</span>{ch.text && ch.text!==ch.label ? <span className="apcs-opt-text">{ch.text}</span> : null}</label>)}</fieldset><button className="primary" disabled={!answer||busy} onClick={()=>void submit('concept')}>交卷並檢討</button></>}
       {current&&<Result s={current}/>}
       <details className="apcs-history"><summary>提交紀錄（{history.length}）</summary>{history.map(s=><button key={s.id} onClick={()=>apiRef.current('/apcs/submissions/'+s.id).then(setCurrent).catch(e=>setError(e.message))}>{new Date(s.created*1000).toLocaleString()} · {s.mode==='sample'?'範例':s.mode==='concept'?'觀念':'評測'} · {s.state==='done'?verdicts[s.result.verdict||'']:s.state==='running'?'評測中':'排隊中'}</button>)}</details>
       {current?.code&&<details><summary>查看這次提交的程式</summary><IdeCodeBlock code={current.code} language="python" filename="submission.py"/></details>}

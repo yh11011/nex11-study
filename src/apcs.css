@@ -93,12 +93,17 @@
 .apcs-actions button, .apcs-editor > button, .apcs-empty button { padding: 9px 14px; border: 1px solid #cbd8cb; border-radius: 7px; background: #f7f9f5; cursor: pointer; }
 .apcs button.primary { background: #355c45; color: #fff; border-color: #355c45; }
 .apcs button:disabled { opacity: .45; cursor: not-allowed; }
-.apcs-result { border-left: 3px solid #6a9271; background: #f2f6ed; padding: 15px; margin: 20px 0; }
+.apcs-result { border: 1px solid #c9d9c4; border-radius: 10px; background: #f2f6ed; padding: 15px 18px; margin: 20px 0; }
 .apcs-result p { margin: 8px 0; }
 .apcs details { margin: 18px 0; }
 .apcs summary { cursor: pointer; color: #45674f; }
-.apcs-option { display: flex; align-items: center; gap: 10px; padding: 12px; border-bottom: 1px solid #edf1e9; }
-.apcs-option input { width: auto; }
+.apcs-option { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid #e4eae1; border-radius: 9px; margin-bottom: 8px; background: #fcfdfb; cursor: pointer; transition: border-color .15s, background .15s; }
+.apcs-option:hover { border-color: #88aa95; background: #f3f8f1; }
+.apcs-option.selected { border-color: #2f5841; background: #e8f1e6; }
+.apcs-option input { width: auto; margin-top: 3px; }
+.apcs-opt-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; border-radius: 6px; background: #e3ece0; color: #264835; font-weight: 700; font-size: .82rem; flex-shrink: 0; }
+.apcs-option.selected .apcs-opt-badge { background: #2f5841; color: #fff; }
+.apcs-opt-text { line-height: 1.55; white-space: pre-wrap; word-break: break-word; color: #1e3226; }
 .apcs fieldset { border: 1px solid #dce3da; border-radius: 8px; margin: 15px 0; }
 .apcs-history button { display: block; width: 100%; margin: 8px 0; text-align: left; padding: 9px 12px; border: 1px solid #cbd8cb; border-radius: 7px; background: #f7f9f5; cursor: pointer; }
 .apcs-inventory { padding: 18px; border-top: 1px solid #dce3da; }

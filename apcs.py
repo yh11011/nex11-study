@@ -82,7 +82,7 @@ def allowed(p, uid):
     return p.get('visibility') == 'public' or str(p.get('owner_user_id')) == str(uid)
 
 
-PUBLIC_FIELDS = ('id', 'kind', 'title', 'exam', 'number', 'topic', 'body', 'options', 'samples',
+PUBLIC_FIELDS = ('id', 'kind', 'title', 'exam', 'number', 'topic', 'body', 'options', 'choices', 'samples',
                  'judge_ready', 'judge_label', 'content_status', 'language', 'limits', 'solution_url')
 APCS_LEVELS = ('初級', '中級', '中高級', '高級')
 

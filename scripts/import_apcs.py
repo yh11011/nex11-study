@@ -44,82 +44,34 @@ def topic(text):
 
 
 def concept_pdfs(private, owner):
-    import fitz
+    from scripts.pdf_digitizer import parse_apcs_concept_pdf
     problems = []
     manifests = json.loads((private/'apcs/sources/pdf-sources.json').read_text())
     for source in manifests:
         name = source['name']
         if 'concept' not in name and '識讀' not in name: continue
         path = private/'apcs/sources'/name
-        doc = fitz.open(path)
         lang = 'Python' if 'Python' in name else 'C'
         exam = {'1050305APCSconcept.pdf': '2016-03', '1051029APCSconcept.pdf': '2016-10',
                 '1060304APCSconcept.pdf': '2017-03'}.get(name, '2025-範例-'+lang)
-        starts = []; answers = []
-        for pi, page in enumerate(doc):
-            for block in page.get_text('dict')['blocks']:
-                for line in block.get('lines', []):
-                    text = ''.join(s['text'] for s in line['spans']).strip()
-                    x, y = line['bbox'][:2]
-                    match = re.match(r'^(\d{1,2})\.', text)
-                    if x < 110 and match: starts.append((pi, y, int(match[1])))
-                    red = ''.join(s['text'] for s in line['spans'] if ((s['color'] >> 16) & 255) > 150 and ((s['color'] >> 8) & 255) < 80)
-                    match = re.search(r'\(([A-D])\)', red)
-                    if match: answers.append((pi, y, match[1]))
-        starts.sort()
-        expected = 30 if '識讀' in name else 25
-        if [x[2] for x in starts] != list(range(1, expected+1)):
-            raise ValueError(f'Incomplete PDF numbering: {name}')
-        # Normalize PDF drawing colors before rendering, removing red answer cues.
-        # Also process Form XObjects, since Word-generated PDFs can nest text.
-        numeric = rb'[-+]?(?:\d*\.\d+|\d+)'
-        for xref in range(1, doc.xref_length()):
-            if not doc.xref_is_stream(xref) or '/Subtype /Image' in doc.xref_object(xref): continue
-            stream = doc.xref_stream(xref)
-            pattern = rb'(?<!\S)('+numeric+rb')\s+('+numeric+rb')\s+('+numeric+rb')\s+(rg|RG|sc|SC|scn|SCN)\b'
-            clean = re.sub(pattern, lambda m: b'0 0 0 '+m[4] if float(m[1])>0.5 and float(m[2])<0.4 and float(m[3])<0.4 else m[0], stream)
-            if stream != clean: doc.update_stream(xref, clean)
-        doc = fitz.open(stream=doc.tobytes(), filetype="pdf")
-        assets = []
-        for pi, page in enumerate(doc):
-            # No source answer-colored spans may survive in the delivered image.
-            for block in page.get_text('dict')['blocks']:
-                for line in block.get('lines', []):
-                    if any(((s['color']>>16)&255)>150 and ((s['color']>>8)&255)<80 for s in line['spans']):
-                        raise ValueError(f'Answer color remains after normalization: {name} page {pi+1}')
-            image = page.get_pixmap(matrix=fitz.Matrix(1.8, 1.8), alpha=False).tobytes('png')
-            image_sha = hashlib.sha256(image).hexdigest()
-            target = private/'apcs/assets'/(image_sha+'.png'); target.parent.mkdir(parents=True, exist_ok=True)
-            if not target.exists(): target.write_bytes(image)
-            assets.append({'path': str(target.relative_to(private)), 'sha256': image_sha, 'name': f'原卷第 {pi+1} 頁（答案顏色已移除）'})
-        for i, (pi, y, number) in enumerate(starts):
-            end = starts[i+1][:2] if i+1<len(starts) else (len(doc), 0)
-            candidates = [a for a in answers if (pi,y) <= a[:2] < end]
-            if len(candidates) != 1: raise ValueError(f'Answer ambiguity {name} #{number}: {candidates}')
-            last = end[0] if end[0]<len(doc) and end[1]>100 else end[0]-1
-            last = max(pi, last)
-            pages = list(range(pi, last+1))
-            raw = '\n'.join(doc[p].get_text() for p in pages)
-            q_assets = []
-            for p in pages:
-                if sum(1 for s in starts if s[0] == p) > 1:
-                    y0 = 262 if ('C題本' in name and number == 22 and p == pi) else (max(60, y - 14) if p == pi else 60)
-                    y1 = 272 if ('C題本' in name and number == 21 and p == last) else (end[1] - 6 if i+1 < len(starts) and end[0] == p else doc[p].rect.height - 35)
-                    rect = fitz.Rect(0, y0, doc[p].rect.width, max(y0 + 20, y1))
-                    crop_img = doc[p].get_pixmap(matrix=fitz.Matrix(1.8, 1.8), clip=rect, alpha=False).tobytes('png')
-                    crop_sha = hashlib.sha256(crop_img).hexdigest()
-                    crop_target = private/'apcs/assets'/(crop_sha+'.png')
-                    if not crop_target.exists(): crop_target.write_bytes(crop_img)
-                    q_assets.append({'path': str(crop_target.relative_to(private)), 'sha256': crop_sha, 'name': f'第 {number} 題原卷裁切（答案顏色已移除）'})
-                q_assets.append(assets[p])
-            problems.append({'id': f'apcs-{exam}-concept-{number:02}', 'kind': 'concept', 'title': f'{exam} 程式識讀 第 {number} 題',
-                'exam': exam, 'number': number, 'language': lang, 'topic': topic(raw),
-                'body': f'請依下方原卷作答第 {number} 題。程式與圖表保留原卷版面；選項請選 A、B、C 或 D。',
-                'options': list('ABCD'), 'correct': candidates[0][2], 'solution': '依來源題本的紅色正解標記核對。',
-                'assets': q_assets, 'owner_user_id': owner, 'visibility': 'private',
-                'sources': [{'url': source['url'], 'label': '官方題本公開鏡像（學校班級網站）', 'sha256': sha(path)}],
-                'content_status': '原卷逐題索引；正解依題本標記', 'answer_evidence': {'page': candidates[0][0]+1, 'color': 'red'},
-                'judge_ready': True, 'judge_label': '題本答案判分'})
+        file_sha = sha(path)
+        for item in parse_apcs_concept_pdf(path, exam, lang):
+            number = item['number']
+            body = item['stem']
+            choices = item['choices']
+            correct = item['correct']
+            problems.append({
+                'id': f'apcs-{exam}-concept-{number:02}', 'kind': 'concept',
+                'title': f'{exam} 程式識讀 第 {number} 題',
+                'exam': exam, 'number': number, 'language': lang, 'topic': topic(body),
+                'body': body, 'options': [c['value'] for c in choices], 'choices': choices,
+                'correct': correct, 'solution': f'依來源題本標記，標準答案為 ({correct})。',
+                'assets': [], 'owner_user_id': owner, 'visibility': 'private',
+                'sources': [{'url': source['url'], 'label': '官方題本公開鏡像（學校班級網站）', 'sha256': file_sha}],
+                'content_status': '已全面電子化（題幹、程式碼與選項；無原卷圖片）',
+                'answer_evidence': {'color': 'red'},
+                'judge_ready': True, 'judge_label': '題本答案判分',
+            })
     return problems
 
 

@@ -79,7 +79,7 @@ const CTF_DIFFICULTIES = [
   { value: "5", label: "挑戰" },
 ];
 
-const GSAT_SUBJECTS = ["國綜", "國寫", "英文", "數學A", "數學B", "社會", "自然"];
+const GSAT_SUBJECTS = ["國綜", "國寫", "英文", "數學 A", "數學 B", "社會", "自然"];
 
 export function CategoryPicker({
   open,
@@ -204,18 +204,18 @@ export function CategoryPicker({
     if (showGsat) {
       list.push({
         id: "gsat-all",
-        group: "學測原卷",
-        label: "全部學測歷屆原卷",
-        hint: "111–115 學年度官方完整 PDF",
+        group: "學測電子化刷題",
+        label: "全部學測歷屆考卷（整卷／抽題）",
+        hint: "111–115 學年度 35 份電子化互動刷題",
         route: "gsat",
-        keywords: "學測 gsat 原卷 官方 全部",
+        keywords: "學測 gsat 整卷 電子化 歷屆 全部",
       });
       for (const subj of GSAT_SUBJECTS) {
         list.push({
           id: `gsat-${subj}`,
-          group: "學測原卷",
+          group: "學測電子化刷題",
           label: `學測 · ${subj}`,
-          hint: "官方歷屆試題原卷",
+          hint: "按原卷順序整卷作答或條件篩選",
           route: `gsat?subject=${encodeURIComponent(subj)}`,
           keywords: `學測 gsat ${subj}`,
         });
@@ -255,7 +255,7 @@ export function CategoryPicker({
     { id: "apcs", label: "APCS", icon: Code2 },
     { id: "exam", label: "段考科目", icon: BookOpen },
     { id: "ctf", label: "CTF 資安", icon: Flag },
-    ...(showGsat ? [{ id: "gsat" as const, label: "學測原卷", icon: BookMarked }] : []),
+    ...(showGsat ? [{ id: "gsat" as const, label: "學測刷題", icon: BookMarked }] : []),
     { id: "motorcycle", label: "機車筆試", icon: MapPin },
   ];
 
@@ -540,15 +540,15 @@ export function CategoryPicker({
                   <div className="category-branch">
                     <div className="category-branch-head">
                       <div>
-                        <h3>學測歷屆原卷（111–115 學年度）</h3>
-                        <p>官方完整試題 PDF，整卷練習與自評</p>
+                        <h3>學測電子化刷題（111–115 學年度）</h3>
+                        <p>直接依原考卷順序整卷作答，或依子科／單元／題型篩選刷題</p>
                       </div>
                       <button
                         type="button"
                         className="category-branch-all"
                         onClick={() => pick("gsat")}
                       >
-                        全部學測原卷 <ArrowRight size={14} />
+                        全部學測考卷 <ArrowRight size={14} />
                       </button>
                     </div>
                     <div className="category-chip-row">

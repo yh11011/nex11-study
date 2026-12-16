@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 import time
 import uuid
+import unicodedata
 from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -20,6 +21,7 @@ from scripts.audit_question_db import audit_question
 from scripts.question_quality import quality_problem
 from scripts.catalog_store import extract_difficulty_number, import_catalog_into
 from curriculum_units import init_schema as init_unit_schema, unit_catalog, unit_sources
+from question_bank import init_bank_schema, upsert_paper_package
 
 ROOT = Path(__file__).parent
 DB_PATH = Path(os.environ.get('STUDY_DB', ROOT / 'data/study.db'))
@@ -125,6 +127,7 @@ def init_db():
         PRAGMA user_version=1;
         ''')
         init_unit_schema(c)
+        init_bank_schema(c)
 
 
 def import_catalog():
@@ -132,6 +135,11 @@ def import_catalog():
         return
     with db() as c:
         import_catalog_into(c, json.loads(CATALOG_PATH.read_text()))
+        reg_path = CATALOG_PATH.parent / 'private' / 'published-papers.json'
+        if reg_path.is_file():
+            reg = json.loads(reg_path.read_text(encoding='utf-8'))
+            for pkg in reg.get('papers', {}).values():
+                upsert_paper_package(c, pkg, strict=False, skip_schema_init=True)
 
 
 def get_jwt_secret() -> str:
@@ -193,6 +201,9 @@ def unpack(row):
         q['passage_text'] = None
     if 'difficulty' in q:
         q['difficulty'] = extract_difficulty_number(str(q.get('difficulty') or ''))
+    if not q.get('display_number'):
+        raw_num = str(q.get('number') or '')
+        q['display_number'] = re.sub(r'^0+(?=\d)', '', raw_num)
     return q
 
 
@@ -240,14 +251,15 @@ def is_stable(q: dict) -> bool:
         choices = [ch for ch in q.get('choices', []) if str(ch.get('text', '')).strip()]
         if len(choices) < 2:
             return False
-    if FIGURE_DEPENDENCY.search(stem) and not q.get('images'):
+    if FIGURE_DEPENDENCY.search(stem) and not q.get('images') and not q.get('inline_diagram'):
         return False
     return True
 
 
 def public(q):
     fields = (
-        'id', 'source_id', 'version', 'subject', 'year', 'semester', 'exam', 'number',
+        'id', 'source_id', 'version', 'subject', 'sub_subject', 'year', 'semester', 'exam', 'number',
+        'display_number', 'section_title', 'paper_id', 'paper_title', 'paper_order', 'exam_track', 'language',
         'kind', 'grading', 'concept', 'body', 'options', 'images', 'page',
         'source', 'status', 'stem', 'choices', 'interaction_kind',
         'passage_id', 'passage_text',
@@ -301,6 +313,28 @@ def login(body: Login, response: Response):
         raise HTTPException(503, '登入服務暫時無法使用')
 
 
+REGISTER_ERRORS = {
+    400: '帳號需 2–30 字（或有效 Email），密碼至少 8 個字元',
+    409: '此帳號或 Email 已被註冊',
+    422: '帳號需 2–30 字（或有效 Email），密碼至少 8 個字元',
+    429: '註冊太頻繁，請稍後再試',
+}
+
+
+@app.post('/study/api/register')
+def register(body: Login, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    try:
+        r = httpx.post(AUTH_URL + '/register', json=body.model_dump(), timeout=15)
+    except httpx.HTTPError:
+        raise HTTPException(503, '註冊服務暫時無法使用')
+    if r.status_code == 200:
+        return r.json()
+    if r.status_code in REGISTER_ERRORS:
+        raise HTTPException(r.status_code, REGISTER_ERRORS[r.status_code])
+    raise HTTPException(503, '註冊服務暫時無法使用')
+
+
 @app.post('/study/api/login/guest')
 @app.post('/study/api/guest-login')
 def guest_login(response: Response):
@@ -350,34 +384,333 @@ def health():
     return {'status':'ok', 'ready_questions':count}
 
 
-@app.get('/study/api/catalog')
-def catalog(uid=Depends(user)):
+TERM_SUBJECTS = ['國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','地理','公民','APCS']
+GSAT_SUBJECTS = ['國綜','國寫','英文','數學 A','數學 B','社會','自然']
+
+
+def _visible_clause(alias: str, uid: str) -> tuple[str, list]:
+    return f"({alias}.visibility='public' OR {alias}.owner_user_id=?)", [str(uid)]
+
+
+def _query_catalog_rows(
+    c,
+    uid: str,
+    *,
+    track: str = 'term',
+    subject: str = '',
+    sub_subject: str = '',
+    concept: str = '',
+    unit_id: int = 0,
+    tag_id: str = '',
+    interaction_kind: str = '',
+    difficulty: int = 0,
+    year: int = 0,
+    exam: int = 0,
+    semester: int = 0,
+    paper_id: str = '',
+    q_text: str = '',
+    only_ready: bool = True,
+):
+    selected_sources = selected_unit_sources(c, unit_id, subject) if unit_id else None
+    clauses = ["qv.active=1"]
+    params: list = []
+
+    if only_ready:
+        clauses.append("qc.quality_status='ready'")
+        clauses.append("qv.status='ready'")
+
+    vis_sql, vis_params = _visible_clause('qc', uid)
+    clauses.append(vis_sql)
+    params.extend(vis_params)
+
+    if paper_id:
+        clauses.append("qc.paper_id=?")
+        params.append(paper_id)
+    elif track != 'all':
+        clauses.append("qc.track=?")
+        params.append(track)
+
+    if subject:
+        clauses.append("qc.subject=?")
+        params.append(subject)
+    if sub_subject:
+        clauses.append("qc.sub_subject=?")
+        params.append(sub_subject)
+    if concept:
+        clauses.append("qc.concept=?")
+        params.append(concept)
+    if interaction_kind:
+        clauses.append("qc.interaction_kind=?")
+        params.append(interaction_kind)
+    if difficulty:
+        clauses.append("qc.difficulty=?")
+        params.append(difficulty)
+    if year:
+        clauses.append("qc.year=?")
+        params.append(year)
+    if exam:
+        clauses.append("qc.exam_no=?")
+        params.append(exam)
+    if semester:
+        clauses.append("qc.semester=?")
+        params.append(semester)
+    if tag_id:
+        clauses.append("EXISTS (SELECT 1 FROM question_tag_links qtl WHERE qtl.source_id=qc.source_id AND qtl.tag_id=?)")
+        params.append(tag_id)
+    if q_text.strip():
+        terms = [t.strip() for t in q_text.strip().split() if t.strip()]
+        for term in terms[:8]:
+            like_pat = f'%{term}%'
+            clauses.append(
+                "EXISTS (SELECT 1 FROM question_fts fts WHERE fts.source_id=qc.source_id "
+                "AND (fts.stem LIKE ? OR fts.choices_text LIKE ? OR fts.passage_text LIKE ? OR fts.concept LIKE ?))"
+            )
+            params.extend([like_pat, like_pat, like_pat, like_pat])
+
+    order_by = "qc.paper_order ASC, qc.catalog_seq ASC" if paper_id else "qc.catalog_seq ASC"
+    sql = f"""
+        SELECT qv.*, qc.paper_id AS _paper_id, qc.paper_order AS _paper_order,
+               qc.section_title AS _section_title, qc.display_number AS _display_number,
+               qc.sub_subject AS _sub_subject, qc.track AS _track
+        FROM question_catalog qc
+        JOIN question_versions qv ON qv.id = qc.version_id
+        WHERE {' AND '.join(clauses)}
+        ORDER BY {order_by}
+    """
+    rows = c.execute(sql, params).fetchall()
+    out = []
+    for r in rows:
+        q = unpack(r)
+        if selected_sources is not None and q['source_id'] not in selected_sources:
+            continue
+        if only_ready and not is_stable(q):
+            continue
+        if not q.get('paper_id') and r['_paper_id']:
+            q['paper_id'] = r['_paper_id']
+        if not q.get('paper_order') and r['_paper_order']:
+            q['paper_order'] = r['_paper_order']
+        if not q.get('section_title') and r['_section_title']:
+            q['section_title'] = r['_section_title']
+        if not q.get('display_number') and r['_display_number']:
+            q['display_number'] = r['_display_number']
+        if not q.get('sub_subject') and r['_sub_subject']:
+            q['sub_subject'] = r['_sub_subject']
+        if not q.get('exam_track') and r['_track']:
+            q['exam_track'] = r['_track']
+        out.append(q)
+    return out
+
+
+@app.get('/study/api/papers')
+def list_papers(
+    track: Literal['term', 'gsat', 'apcs'] = 'term',
+    subject: str = '',
+    year: int = 0,
+    semester: int = Query(default=0, ge=0, le=2),
+    exam: int = Query(default=0, ge=0, le=3),
+    uid=Depends(user),
+):
     with db() as c:
-        qs = [unpack(r) for r in c.execute('SELECT * FROM question_versions WHERE active=1')]
-        units, classified = unit_catalog(c, [q for q in qs if q['status']=='ready' and is_stable(q)])
-    subjects = []
-    for name in ['國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','地理','公民','APCS']:
-        group = [q for q in qs if q['subject']==name]
-        ready_qs = [q for q in group if q['status']=='ready' and is_stable(q)]
-        subjects.append({'name':name,'ready':len(ready_qs),'pending':len(group)-len(ready_qs),
-                         'concepts':sorted(set(q['concept'] for q in ready_qs)),
-                         'units':[u for u in units if u['subject']==name],
-                         'unclassified':sum(q['source_id'] not in classified for q in ready_qs),
-                         'semesters':sorted(set(q['semester'] for q in ready_qs if q['semester'])),
-                         'exams':sorted(set(q['exam'] for q in ready_qs if q['exam'])),
-                         'years':sorted(set(q['year'] for q in ready_qs if q['year']))})
-    return {'subjects':subjects,'years':[112,113,114]}
+        vis_sql, vis_params = _visible_clause('ep', uid)
+        clauses = ["ep.track=?", "ep.ready_count > 0", vis_sql]
+        params: list = [track, *vis_params]
+        if track == 'term':
+            clauses.append("ep.id != 'term-apcs-authored'")
+        if subject:
+            clauses.append("ep.subject=?")
+            params.append(subject)
+        if year:
+            clauses.append("ep.year=?")
+            params.append(year)
+        if semester:
+            clauses.append("ep.semester=?")
+            params.append(semester)
+        if exam:
+            clauses.append("ep.exam_no=?")
+            params.append(exam)
+        rows = c.execute(
+            f"""SELECT ep.* FROM exam_papers ep
+                WHERE {' AND '.join(clauses)}
+                ORDER BY ep.year DESC, ep.semester ASC, ep.exam_no ASC, ep.subject ASC, ep.title ASC""",
+            params,
+        ).fetchall()
+        if not rows:
+            return {'papers': [], 'subjects': [], 'years': []}
+
+        pids = [r['id'] for r in rows]
+        ph = ','.join('?' for _ in pids)
+        kind_rows = c.execute(
+            f"""SELECT paper_id, interaction_kind, count(*) AS cnt
+                FROM question_catalog
+                WHERE paper_id IN ({ph}) AND quality_status='ready'
+                GROUP BY paper_id, interaction_kind""",
+            pids,
+        ).fetchall()
+        kinds_by_paper: dict[str, dict[str, int]] = {}
+        for kr in kind_rows:
+            kinds_by_paper.setdefault(kr['paper_id'], {})[kr['interaction_kind']] = kr['cnt']
+
+        sub_rows = c.execute(
+            f"""SELECT DISTINCT paper_id, sub_subject
+                FROM question_catalog
+                WHERE paper_id IN ({ph}) AND quality_status='ready' AND sub_subject != ''""",
+            pids,
+        ).fetchall()
+        subs_by_paper: dict[str, list[str]] = {}
+        for sr in sub_rows:
+            subs_by_paper.setdefault(sr['paper_id'], []).append(sr['sub_subject'])
+
+        papers = []
+        for r in rows:
+            d = dict(r)
+            d['kind_counts'] = kinds_by_paper.get(r['id'], {})
+            d['sub_subjects'] = sorted(subs_by_paper.get(r['id'], []))
+            papers.append(d)
+
+        ordered_subjects = (
+            [s for s in GSAT_SUBJECTS if any(p['subject'] == s for p in papers)]
+            if track == 'gsat'
+            else [s for s in TERM_SUBJECTS if any(p['subject'] == s for p in papers)]
+            if track == 'term'
+            else sorted({p['subject'] for p in papers})
+        )
+        years = sorted({p['year'] for p in papers if p['year']}, reverse=True)
+        return {'papers': papers, 'subjects': ordered_subjects, 'years': years}
+
+
+@app.get('/study/api/catalog')
+def catalog(track: Literal['term', 'gsat', 'apcs'] = 'term', uid=Depends(user)):
+    with db() as c:
+        vis_sql, vis_params = _visible_clause('qc', uid)
+        if track == 'term':
+            raw_rows = c.execute(
+                f"""SELECT qv.*, qc.quality_status AS _quality_status FROM question_catalog qc
+                    JOIN question_versions qv ON qv.id = qc.version_id
+                    WHERE qv.active=1 AND qc.track='term' AND {vis_sql}
+                    ORDER BY qc.catalog_seq ASC""",
+                vis_params,
+            ).fetchall()
+            qs = []
+            for r in raw_rows:
+                item = unpack(r)
+                item['_quality_status'] = r['_quality_status']
+                qs.append(item)
+            units, classified = unit_catalog(
+                c, [q for q in qs if q['status'] == 'ready' and q['_quality_status'] == 'ready' and is_stable(q)]
+            )
+            paper_counts = {
+                r['subject']: r['cnt']
+                for r in c.execute(
+                    f"""SELECT subject, count(*) AS cnt FROM exam_papers
+                        WHERE track='term' AND id != 'term-apcs-authored' AND ready_count > 0
+                          AND (visibility='public' OR owner_user_id=?)
+                        GROUP BY subject""",
+                    [str(uid)],
+                ).fetchall()
+            }
+            subjects = []
+            for name in TERM_SUBJECTS:
+                group = [q for q in qs if q['subject'] == name]
+                ready_qs = [q for q in group if q['status'] == 'ready' and q['_quality_status'] == 'ready' and is_stable(q)]
+                subjects.append({
+                    'name': name,
+                    'ready': len(ready_qs),
+                    'pending': len(group) - len(ready_qs),
+                    'paper_count': paper_counts.get(name, 0),
+                    'concepts': sorted(set(q['concept'] for q in ready_qs)),
+                    'units': [u for u in units if u['subject'] == name],
+                    'unclassified': sum(q['source_id'] not in classified for q in ready_qs),
+                    'semesters': sorted(set(q['semester'] for q in ready_qs if q['semester'])),
+                    'exams': sorted(set(q['exam'] for q in ready_qs if q['exam'])),
+                    'years': sorted(set(q['year'] for q in ready_qs if q['year'])),
+                    'interaction_kinds': sorted(set(q.get('interaction_kind', q.get('kind', 'written')) for q in ready_qs)),
+                })
+            return {'track': 'term', 'subjects': subjects, 'years': [112, 113, 114]}
+
+        # GSAT or APCS catalog via indexed question_catalog + taxonomy_tags
+        cat_rows = c.execute(
+            f"""SELECT qc.subject, qc.sub_subject, qc.year, qc.concept, qc.interaction_kind,
+                       qc.quality_status, qc.source_id, qc.paper_id
+                FROM question_catalog qc
+                WHERE qc.track=? AND {vis_sql}""",
+            [track, *vis_params],
+        ).fetchall()
+        tag_rows = c.execute(
+            f"""SELECT tt.id, tt.category, tt.subject, tt.name, count(DISTINCT qtl.source_id) AS ready
+                FROM taxonomy_tags tt
+                JOIN question_tag_links qtl ON qtl.tag_id = tt.id
+                JOIN question_catalog qc ON qc.source_id = qtl.source_id
+                WHERE qc.track=? AND qc.quality_status='ready' AND {vis_sql}
+                GROUP BY tt.id
+                ORDER BY ready DESC, tt.name ASC""",
+            [track, *vis_params],
+        ).fetchall()
+        paper_counts = {
+            r['subject']: r['cnt']
+            for r in c.execute(
+                """SELECT subject, count(*) AS cnt FROM exam_papers
+                   WHERE track=? AND ready_count > 0 AND (visibility='public' OR owner_user_id=?)
+                   GROUP BY subject""",
+                [track, str(uid)],
+            ).fetchall()
+        }
+        subj_order = GSAT_SUBJECTS if track == 'gsat' else sorted({r['subject'] for r in cat_rows})
+        subjects = []
+        for name in subj_order:
+            grp = [r for r in cat_rows if r['subject'] == name]
+            rdy = [r for r in grp if r['quality_status'] == 'ready']
+            subjects.append({
+                'name': name,
+                'ready': len(rdy),
+                'pending': len(grp) - len(rdy),
+                'paper_count': paper_counts.get(name, 0),
+                'concepts': sorted(set(r['concept'] for r in rdy if r['concept'])),
+                'sub_subjects': sorted(set(r['sub_subject'] for r in rdy if r['sub_subject'])),
+                'tags': [
+                    {'id': tr['id'], 'category': tr['category'], 'name': tr['name'], 'ready': tr['ready']}
+                    for tr in tag_rows if tr['subject'] == name
+                ],
+                'units': [],
+                'unclassified': 0,
+                'semesters': [],
+                'exams': [],
+                'years': sorted(set(r['year'] for r in rdy if r['year'])),
+                'interaction_kinds': sorted(set(r['interaction_kind'] for r in rdy if r['interaction_kind'])),
+            })
+        all_years = sorted({r['year'] for r in cat_rows if r['quality_status'] == 'ready' and r['year']})
+        return {'track': track, 'subjects': subjects, 'years': all_years}
 
 
 @app.get('/study/api/questions')
-def questions(response: Response, subject: str = '', concept: str = '', unit_id: int = Query(default=0,ge=0), year: int = 0, exam: int = 0, semester: int = Query(default=0,ge=0,le=2), offset: int = Query(default=0,ge=0), limit: int = Query(default=100,ge=1,le=200), uid=Depends(user)):
+def questions(
+    response: Response,
+    track: Literal['term', 'gsat', 'apcs', 'all'] = 'term',
+    paper_id: str = '',
+    subject: str = '',
+    sub_subject: str = '',
+    concept: str = '',
+    unit_id: int = Query(default=0, ge=0),
+    tag_id: str = '',
+    interaction_kind: str = '',
+    difficulty: int = Query(default=0, ge=0, le=6),
+    year: int = 0,
+    exam: int = 0,
+    semester: int = Query(default=0, ge=0, le=2),
+    q: str = Query(default='', max_length=200),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
+    uid=Depends(user),
+):
     with db() as c:
-        qs = [unpack(r) for r in c.execute("SELECT * FROM question_versions WHERE active=1 AND status='ready'")]
-        selected_sources = selected_unit_sources(c, unit_id, subject)
-    filtered=[q for q in qs if (selected_sources is None or q['source_id'] in selected_sources) and is_stable(q) and (not subject or q['subject']==subject) and (not concept or q['concept']==concept) and (not year or q['year']==year) and (not exam or q['exam']==exam) and (not semester or q['semester']==semester)]
-    response.headers['X-Total-Count']=str(len(filtered))
-    response.headers['X-Next-Offset']=str(offset+limit) if offset+limit<len(filtered) else ''
-    return [public(q) for q in filtered[offset:offset+limit]]
+        filtered = _query_catalog_rows(
+            c, uid,
+            track=track, paper_id=paper_id, subject=subject, sub_subject=sub_subject,
+            concept=concept, unit_id=unit_id, tag_id=tag_id, interaction_kind=interaction_kind,
+            difficulty=difficulty, year=year, exam=exam, semester=semester, q_text=q,
+        )
+    response.headers['X-Total-Count'] = str(len(filtered))
+    response.headers['X-Next-Offset'] = str(offset + limit) if offset + limit < len(filtered) else ''
+    return [public(item) for item in filtered[offset:offset + limit]]
 
 
 def selected_unit_sources(c, unit_id, subject):
@@ -388,14 +721,20 @@ def selected_unit_sources(c, unit_id, subject):
 
 
 class NewSession(BaseModel):
-    subject: Literal['國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','地理','公民','APCS'] = '數學 A'
+    track: Literal['term', 'gsat', 'apcs'] = 'term'
+    subject: str = Field(default='數學 A', max_length=50)
+    sub_subject: str = Field(default='', max_length=50)
     concept: str = Field(default='', max_length=200)
     unit_id: int = Field(default=0, ge=0)
+    tag_id: str = Field(default='', max_length=120)
+    interaction_kind: Literal['', 'single', 'multiple', 'fill', 'essay'] = ''
+    difficulty: int = Field(default=0, ge=0, le=6)
     year: int = 0
-    exam: Literal[0,1,2,3] = 0
-    semester: Literal[0,1,2] = 0
-    count: Literal[5,10,20] = 10
-    mode: Literal['practice','review','recommended'] = 'practice'
+    exam: Literal[0, 1, 2, 3] = 0
+    semester: Literal[0, 1, 2] = 0
+    paper_id: str = Field(default='', max_length=200)
+    count: Literal[5, 10, 20, 30] = 10
+    mode: Literal['practice', 'review', 'recommended', 'paper'] = 'practice'
 
 
 def records(c, uid):
@@ -425,24 +764,68 @@ def metrics(rows):
 @app.post('/study/api/sessions')
 def new_session(body: NewSession, uid=Depends(user)):
     with db() as c:
-        first,latest,groups=metrics(records(c,uid))
-        weak={(g['subject'],g['concept']) for g in groups if g['state']=='weak'}
-        qs=[unpack(r) for r in c.execute("SELECT * FROM question_versions WHERE active=1 AND status='ready'")]
-        selected_sources = selected_unit_sources(c, body.unit_id, body.subject)
-        qs=[q for q in qs if (selected_sources is None or q['source_id'] in selected_sources) and is_stable(q) and q['subject']==body.subject and (not body.concept or q['concept']==body.concept) and (not body.year or q['year']==body.year) and (not body.exam or q['exam']==body.exam) and (not body.semester or q['semester']==body.semester)]
+        filters_data = body.model_dump()
+        if body.mode == 'paper' or body.paper_id:
+            if not body.paper_id:
+                raise HTTPException(422, '整份考卷模式請先選定一份考卷')
+            vis_sql, vis_params = _visible_clause('ep', uid)
+            paper_row = c.execute(
+                f"SELECT * FROM exam_papers ep WHERE ep.id=? AND {vis_sql}",
+                [body.paper_id, *vis_params],
+            ).fetchone()
+            if not paper_row:
+                raise HTTPException(404, '找不到指定的考卷或無存取權限')
+            qs = _query_catalog_rows(c, uid, track=paper_row['track'], paper_id=body.paper_id)
+            if not qs:
+                raise HTTPException(422, '此考卷目前沒有可練習的已就緒題目')
+            filters_data.update(
+                track=paper_row['track'],
+                subject=paper_row['subject'],
+                year=paper_row['year'],
+                semester=paper_row['semester'],
+                exam=paper_row['exam_no'],
+                paper_id=paper_row['id'],
+                paper_title=paper_row['title'],
+                mode='paper',
+            )
+            sid = str(uuid.uuid4())
+            c.execute(
+                'INSERT INTO sessions VALUES(?,?,?,?,?)',
+                (sid, uid, json.dumps([q['id'] for q in qs]), time.time(), json.dumps(filters_data, ensure_ascii=False)),
+            )
+            return {'id': sid, 'count': len(qs), 'paper_title': paper_row['title']}
+
+        valid_subjects = set(TERM_SUBJECTS) if body.track == 'term' else (set(GSAT_SUBJECTS) if body.track == 'gsat' else {'APCS'})
+        if body.subject not in valid_subjects:
+            raise HTTPException(422, f'不支援的科目：{body.subject}')
+
+        first, latest, groups = metrics(records(c, uid))
+        weak = {(g['subject'], g['concept']) for g in groups if g['state'] == 'weak'}
+        qs = _query_catalog_rows(
+            c, uid,
+            track=body.track, subject=body.subject, sub_subject=body.sub_subject,
+            concept=body.concept, unit_id=body.unit_id, tag_id=body.tag_id,
+            interaction_kind=body.interaction_kind, difficulty=body.difficulty,
+            year=body.year, exam=body.exam, semester=body.semester,
+        )
         def rank(q):
-            r=latest.get(q['source_id'])
-            if not r: return (0,0,q['source_id'])
-            return (1 if r['result'] in ('wrong','partial') else 2 if r['confidence'] in ('guess','unsure') else 3,r['created'],q['source_id'])
-        if body.mode=='review':
-            qs=[q for q in qs if (r:=latest.get(q['source_id'])) and (r['result'] in ('wrong','partial') or r['confidence'] in ('guess','unsure'))]
-        if body.mode=='recommended':
-            qs=[q for q in qs if ((q['subject'],q['concept']) in weak and q['source_id'] not in latest) or ((r:=latest.get(q['source_id'])) and (r['result'] in ('wrong','partial') or r['confidence'] in ('guess','unsure')))]
-        qs=sorted(qs,key=rank)[:body.count]
-        if not qs: raise HTTPException(422,'目前沒有符合條件的可練習題目，請調整篩選或先開始一般練習')
-        sid=str(uuid.uuid4())
-        c.execute('INSERT INTO sessions VALUES(?,?,?,?,?)',(sid,uid,json.dumps([q['id'] for q in qs]),time.time(),body.model_dump_json()))
-    return {'id':sid,'count':len(qs)}
+            r = latest.get(q['source_id'])
+            if not r:
+                return (0, 0, q['source_id'])
+            return (1 if r['result'] in ('wrong', 'partial') else 2 if r['confidence'] in ('guess', 'unsure') else 3, r['created'], q['source_id'])
+        if body.mode == 'review':
+            qs = [q for q in qs if (r := latest.get(q['source_id'])) and (r['result'] in ('wrong', 'partial') or r['confidence'] in ('guess', 'unsure'))]
+        if body.mode == 'recommended':
+            qs = [q for q in qs if ((q['subject'], q['concept']) in weak and q['source_id'] not in latest) or ((r := latest.get(q['source_id'])) and (r['result'] in ('wrong', 'partial') or r['confidence'] in ('guess', 'unsure')))]
+        qs = sorted(qs, key=rank)[:body.count]
+        if not qs:
+            raise HTTPException(422, '目前沒有符合條件的可練習題目，請調整篩選或先開始一般練習')
+        sid = str(uuid.uuid4())
+        c.execute(
+            'INSERT INTO sessions VALUES(?,?,?,?,?)',
+            (sid, uid, json.dumps([q['id'] for q in qs]), time.time(), json.dumps(filters_data, ensure_ascii=False)),
+        )
+    return {'id': sid, 'count': len(qs)}
 
 
 @app.get('/study/api/sessions')
@@ -529,6 +912,13 @@ def ensure_session_open(c,sid):
         raise HTTPException(409,'這組練習已交卷，請重新載入查看結果')
 
 
+def _normalize_fill_answer(val: str) -> str:
+    s = unicodedata.normalize('NFKC', str(val or '')).strip()
+    s = s.replace('−', '-').replace('－', '-').replace('—', '-')
+    s = re.sub(r'\s+', '', s)
+    return s.upper()
+
+
 def grade_work(q,body):
     validate_work(body)
     if q['kind'] in ('single','multiple'):
@@ -541,13 +931,18 @@ def grade_work(q,body):
             result='correct' if set(body.answer)==set(q['correct']) else 'wrong'; method='auto'
     else:
         if not isinstance(body.answer,str) or not body.answer.strip(): raise HTTPException(422,'請先輸入答案')
+        if q.get('interaction_kind') == 'fill' and q.get('grading') == 'auto' and q.get('correct'):
+            user_norm = _normalize_fill_answer(body.answer)
+            expected_set = {_normalize_fill_answer(x) for x in q['correct'] if str(x).strip()}
+            if expected_set:
+                return 'auto', ('correct' if user_norm in expected_set else 'wrong')
         result='pending'; method='self'
     return method,result
 
 
 class BatchSubmission(BaseModel):
     submission_id: str = Field(min_length=8,max_length=100)
-    answers: dict[str, Work] = Field(max_length=100)
+    answers: dict[str, Work] = Field(max_length=200)
 
 
 @app.post('/study/api/sessions/{sid}/submit')

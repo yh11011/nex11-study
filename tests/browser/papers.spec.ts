@@ -34,7 +34,7 @@ test('owner reads previously missing term paper, navigates pages and saves paper
 test('GSAT writing retains real prompt and owner can read rubric',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  await login(page);
- await page.goto('/study/#gsat');
+ await page.goto('/study/#gsat-archive');
  await page.getByLabel('搜尋題目或年度').fill('115');
  await page.getByLabel('分類').selectOption('國寫');
  await page.locator('.subject-card').click();
@@ -56,7 +56,7 @@ test('student cannot access private term materials or GSAT answers',async({page}
  await login(page,'student');
  await page.goto('/study/#term');
  await expect(page.locator('.subject-card')).toHaveCount(0);
- await page.goto('/study/#gsat');
+ await page.goto('/study/#gsat-archive');
  await page.locator('.subject-card').first().click();
  await expect(page.locator('.paper-sheet img')).toBeVisible();
  await expect(page.getByLabel('閱讀附件').locator('option')).toHaveCount(1);
@@ -65,7 +65,7 @@ test('student cannot access private term materials or GSAT answers',async({page}
 
 test('late answer response is discarded after changing the selected question',async({page})=>{
  await login(page);
- await page.goto('/study/#gsat');
+ await page.goto('/study/#gsat-archive');
  await page.getByLabel('分類').selectOption('國寫');
  await page.getByLabel('搜尋題目或年度').fill('115');
  await page.locator('.subject-card').click();

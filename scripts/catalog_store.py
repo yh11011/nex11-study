@@ -10,6 +10,7 @@ import time
 from scripts.audit_question_db import audit_question
 from scripts.question_quality import quality_problem
 from curriculum_units import sync_units
+from question_bank import sync_catalog_index
 
 
 def extract_difficulty_number(diff_str: str) -> str:
@@ -34,6 +35,7 @@ def import_catalog_into(c, catalog):
     c.execute('UPDATE question_versions SET active=0')
     c.execute('UPDATE questions SET active=0')
     now = time.time()
+    indexed_items = []
     for original in catalog['questions']:
         q = dict(original)
         if 'difficulty' in q:
@@ -95,6 +97,7 @@ def import_catalog_into(c, catalog):
             q.get('unit', ''), q.get('concept', ''), q.get('grading', 'auto'), q.get('status', 'ready'),
             json.dumps(q.get('images', []), ensure_ascii=False), q.get('source', ''), version, now, now
         ))
-
+        indexed_items.append((qid, q['status'], q))
 
     sync_units(c, catalog['questions'])
+    sync_catalog_index(c, indexed_items)

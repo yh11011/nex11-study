@@ -779,8 +779,8 @@ select {
   margin-top: 16px;
   padding: 14px 18px;
   background: #f8faf4;
-  border-radius: 8px;
-  border-left: 4px solid #7c9863;
+  border-radius: 10px;
+  border: 1px solid #d5e0cc;
 }
 .explanation-box label {
   font-weight: 700;
@@ -1137,9 +1137,9 @@ legend {
 }
 .passage-block {
   background: #f8faf5;
-  border-left: 4px solid #7c9863;
+  border: 1px solid #d5e0cc;
   padding: 16px 18px;
-  border-radius: 4px 8px 8px 4px;
+  border-radius: 10px;
   margin-bottom: 22px;
 }
 .passage-header {
@@ -3202,5 +3202,181 @@ legend {
   .topbar-filter-btn {
     padding: 4px 8px;
     font-size: 11px;
+  }
+}
+
+/* Whole-paper exam selector & electronic GSAT practice */
+.practice-mode-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px;
+  margin: 0 0 20px;
+  background: #edf2e8;
+  border: 1px solid #d9e2d3;
+  border-radius: 12px;
+}
+.mode-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #466151;
+  background: transparent;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+.mode-tab:hover {
+  background: #e2eadb;
+  color: #254334;
+}
+.mode-tab.active {
+  background: #294a3c;
+  color: #fafaf4;
+  box-shadow: 0 2px 8px rgba(41, 74, 60, 0.18);
+}
+
+.gsat-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.gsat-pill-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #5b7365;
+  min-width: 44px;
+}
+.gsat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid #d2ddd0;
+  background: #fffefb;
+  color: #345041;
+  font-size: 13px;
+  font-weight: 500;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+.gsat-pill span {
+  font-size: 11px;
+  color: #708576;
+  font-variant-numeric: tabular-nums;
+}
+.gsat-pill:hover {
+  border-color: #6b9179;
+  background: #f1f6ee;
+}
+.gsat-pill.active {
+  background: #2f5841;
+  border-color: #2f5841;
+  color: #fff;
+}
+.gsat-pill.active span {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.paper-picker-count {
+  margin: 12px 0 14px;
+}
+.paper-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+.paper-exam-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  border: 1px solid #dde5d8;
+  background: #fffefb;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.14s ease;
+}
+.paper-exam-card:hover {
+  border-color: #7b9f88;
+  box-shadow: 0 8px 22px rgba(37, 57, 50, 0.06);
+  transform: translateY(-1px);
+}
+.paper-exam-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #6b7f72;
+  font-variant-numeric: tabular-nums;
+}
+.paper-track-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: #eaf1e4;
+  color: #2c4e3b;
+  font-weight: 600;
+  font-size: 12px;
+}
+.paper-exam-card h3 {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 1.45;
+  color: #1f352b;
+}
+.paper-exam-breakdown {
+  margin: 0;
+  font-size: 13px;
+  color: #465d50;
+  font-variant-numeric: tabular-nums;
+}
+.paper-kinds {
+  color: #697d70;
+}
+.paper-subtags {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #557261;
+  background: #f4f7f1;
+  padding: 4px 10px;
+  border-radius: 7px;
+  width: fit-content;
+}
+.paper-start-btn {
+  margin-top: auto;
+  width: 100%;
+  justify-content: center;
+}
+.empty-paper-state {
+  padding: 28px 18px;
+  text-align: center;
+  border-radius: 12px;
+  border: 1px dashed #cdd8c8;
+  background: #f8faf5;
+  color: #5d7164;
+  margin-top: 14px;
+}
+
+@media (max-width: 680px) {
+  .practice-mode-tabs {
+    width: 100%;
+  }
+  .mode-tab {
+    flex: 1;
+    justify-content: center;
+    padding: 9px 10px;
+    font-size: 12.5px;
+  }
+  .paper-card-grid {
+    grid-template-columns: 1fr;
   }
 }

@@ -23,6 +23,7 @@ if str(ROOT) not in sys.path:sys.path.insert(0, str(ROOT))
 from scripts.audit_question_db import audit_connection, audit_db
 from scripts.catalog_store import import_catalog_into
 from scripts.file_publication import publish_files, recover_publication
+from question_bank import CATALOG_TABLES
 
 INPUTS = ('term.json', 'term-pdf-layouts.json', 'question-reviews.json',
           'answer-evidence.json', 'exam-materials-report.json', 'exam-paper-evidence.json', 'gsat.json')
@@ -174,8 +175,8 @@ def verify_seal(root,stage):
 def preserve_history(conn,backup):
     conn.execute('ATTACH DATABASE ? AS prior',(str(backup),))
     for name, in conn.execute("select name from prior.sqlite_master where type='table'").fetchall():
-        # Curriculum links are regenerated catalog metadata, not user work.
-        if name in ('questions','question_versions','curriculum_units','question_units','sqlite_sequence'):continue
+        # Curriculum links and normalized catalog indexes are regenerated catalog metadata, not user work.
+        if name in CATALOG_TABLES:continue
         quoted='"'+name.replace('"','""')+'"'
         for first,second in (('main','prior'),('prior','main')):
             if conn.execute(f'SELECT * FROM {first}.{quoted} EXCEPT SELECT * FROM {second}.{quoted} LIMIT 1').fetchone():
