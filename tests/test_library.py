@@ -114,3 +114,26 @@ def test_term_answer_labels_follow_evidence_and_remain_owner_only(client,tmp_pat
     assert c.get('/study/api/library?track=term',headers=auth('2')).json()==[]
     assert c.get('/study/api/library/not_supplied',headers=auth('2')).status_code==404
     assert json.loads((private/'term.json').read_text())==before
+
+
+def test_progress_compare_and_save_preserves_newer_content_and_allows_lost_reply_retry(client):
+    iid = client.get('/study/api/library?track=gsat', headers=auth('1')).json()[0]['id']
+    url = f'/study/api/library/{iid}/progress'
+    first = {'status': 'working', 'note': 'first', 'minutes': 5, 'base': None}
+    newer = {'status': 'done', 'note': 'newer', 'minutes': 10, 'base': {k: first[k] for k in ('status', 'note', 'minutes')}}
+    assert client.put(url, headers=auth('1'), json=first).status_code == 200
+    assert client.put(url, headers=auth('1'), json=first).status_code == 200
+    assert client.put(url, headers=auth('1'), json=newer).status_code == 200
+    assert client.put(url, headers=auth('1'), json=first).status_code == 409
+    saved = client.get(f'/study/api/library/{iid}', headers=auth('1')).json()['progress']
+    assert (saved['note'], saved['minutes'], saved['status']) == ('newer', 10, 'done')
+    assert client.put(url, headers=auth('2'), json=first).status_code == 200
+    assert client.get(f'/study/api/library/{iid}', headers=auth('1')).json()['progress']['note'] == 'newer'
+
+
+def test_progress_empty_row_from_solution_does_not_conflict_with_first_note(client):
+    q = next(q for q in client.get('/study/api/library?track=ctf', headers=auth('1')).json() if q['readiness'] == 'ready')
+    assert client.post(f"/study/api/library/{q['id']}/solution", headers=auth('1')).status_code == 200
+    assert client.put(f"/study/api/library/{q['id']}/progress", headers=auth('1'), json={'note': 'after reading', 'base': None}).status_code == 200
+    saved = client.get(f"/study/api/library/{q['id']}", headers=auth('1')).json()['progress']
+    assert saved['note'] == 'after reading' and saved['revealed'] == 1

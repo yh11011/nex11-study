@@ -166,13 +166,15 @@ def test_gsat_and_apcs_papers_ordered_and_digitized(client):
     fts_res = client.get('/study/api/questions?track=gsat&q=獨立', headers=auth('2')).json()
     assert len(fts_res) >= 1
 
-    # APCS concept papers: owner ('1') gets all 5 papers (135 questions) with 0 images; other user ('2') gets []
+    # APCS concept papers: owner ('1') gets all 6 papers (178 questions, incl. 43 adapted Python 3) with 0 images; other user ('2') gets []
     assert client.get('/study/api/papers?track=apcs', headers=auth('2')).json()['papers'] == []
     apcs_papers = client.get('/study/api/papers?track=apcs', headers=auth('1')).json()['papers']
-    assert len(apcs_papers) == 5
-    assert sum(p['ready_count'] for p in apcs_papers) == 135
+    assert len(apcs_papers) == 6
+    assert sum(p['ready_count'] for p in apcs_papers) == 178
 
-    py_paper = next(p for p in apcs_papers if 'python' in p['id'])
+    py_paper = next(p for p in apcs_papers if p['id'] == 'apcs-concept-2025-sample-python')
+    adapted_py = next(p for p in apcs_papers if p['id'] == 'apcs-concept-adapted-python')
+    assert adapted_py['ready_count'] == 43
     s_apcs = client.post(
         '/study/api/sessions',
         headers=auth('1'),

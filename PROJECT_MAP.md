@@ -5,18 +5,18 @@
 | 功能 | 第一站 | 需要時再看 | 驗證入口 |
 | --- | --- | --- | --- |
 | 作答、題目、紀錄及登入 API | `app.py` | `question_bank.py`（統一考卷／題組／題目索引、單卷 Upsert 與 FTS5 全文檢索）、`tests/test_api.py`、`tests/test_batch_submission.py`、`tests/test_question_bank.py` | pytest tests/test_api.py tests/test_batch_submission.py tests/test_question_bank.py |
-| 前端主流程與整組交卷／檢討 | `src/main.tsx` | `src/GsatPractice.tsx`（學測電子化整卷／篩選刷題與段考整卷選擇器）、`src/CategoryPicker.tsx`（首頁與全站多層類別篩選彈窗）、`src/presentation.ts`（題組、題幹、APCS 程式碼展開與選項呈現）、 `src/sessionWork.ts`（跨題答案與同步佇列）、`src/style.css`、`src/MathText.tsx`（公式與 IDE 程式碼顯示） | npm run build；tests/browser/batch.spec.ts、tests/browser/exam_papers_mode.spec.ts、tests/browser/math.spec.ts、tests/browser/presentation.spec.ts |
+| 前端主流程與整組交卷／檢討 | `src/main.tsx` | `src/GsatPractice.tsx`（學測電子化整卷／篩選刷題與段考整卷選擇器）、`src/CategoryPicker.tsx`（首頁與全站多層類別篩選彈窗）、`src/presentation.ts`（題組、題幹、APCS 程式碼展開與選項呈現）、`src/sessionWork.ts`（跨題答案與同步佇列）、`src/request.ts`（JSON 回應驗證與逾時保護）、`src/style.css`、`src/MathText.tsx`（公式與 IDE 程式碼顯示） | npm run build；tests/browser/batch.spec.ts、tests/browser/exam_papers_mode.spec.ts、tests/browser/math.spec.ts、tests/browser/presentation.spec.ts |
 | 完整段考／學測原卷、逐題索引與進度 | `library.py` | `src/Library.tsx`、`src/libraryDraft.ts`（帳號隔離的原卷進度草稿）、`src/PaperReader.tsx`、`scripts/build_exam_materials.py`、私人清冊 `data/private/` | tests/test_library.py、tests/test_exam_materials.py；tests/browser/papers.spec.ts |
 | 機車筆試診斷、弱點補強與官方題庫 | `motorcycle.py`、`src/Motorcycle.tsx` | `scripts/import_motorcycle.py`（私人候選及重建保留）、`scripts/publish_motorcycle.py`（交易發布）、`docs/MOTORCYCLE.md` | tests/test_motorcycle.py；tests/browser/motorcycle.spec.ts |
 | APCS 歷屆觀念與實作題庫及 Python 評測 | `apcs.py`、`apcs_worker.py` | `src/Apcs.tsx`、`src/apcs.css`、`scripts/import_apcs.py`（私人候選與交易發布）、`scripts/verify_apcs_tests.py`（gVisor 沙盒測資驗證）、`scripts/add_apcs.py`、`sandbox/apcs.Dockerfile`、`deploy/study-apcs-worker.service`、私人來源 `data/private/apcs/` | tests/test_apcs.py、tests/test_apcs_sandbox.py；tests/browser/apcs.spec.ts |
-| 筆記 | `notes.py` | `notes_vault.py`、`src/Notes.tsx`、`src/notes.css`、`tests/test_notes.py` | tests/test_notes.py；tests/browser/notes.spec.ts |
 | CTF 主線、提示、補強與本機 sandbox | `ctf_path.py`、`ctf_learning.py` | `ctf_education.py`（自有教材）、`ctf_readiness.py`、`ctf_runtime.py`、`sandbox/run_verified.py`、`library.py`、`src/CtfLearningPath.tsx`、`src/CtfWorkspace.tsx`（共用作答、Flag、筆記與離開保護）、`src/CtfLearningTools.tsx`（環境與提示）、`src/ctf.css`（響應式工作區）；規格見 `docs/CTF_LEARNING_PATH.md` | tests/test_ctf_learning.py、tests/test_ctf_path_acceptance.py；tests/browser/ctf-path.spec.ts；scripts/audit_ctf_path.py |
 | CTF 分類題庫與原題匯入 | `ctf_series.py` | `src/CtfSeries.tsx`、`scripts/import_ctf.py`、`scripts/prepare_ctf_path.py`（保留原題的主線 overlay）、`tests/test_ctf_series.py` | tests/test_ctf_series.py |
 | 課文／內容單元分類與篩選 | `curriculum_units.py` | `scripts/classify_curriculum.py`（私人覆蓋報告與僅分類套用）、`scripts/catalog_store.py`（重建同步）、`docs/CURRICULUM_UNITS.md`、`src/main.tsx` | tests/test_curriculum_units.py；tests/browser/curriculum.spec.ts |
+| 國中英文 1200 單字獨立模式 | `vocab.py`、`src/Vocab.tsx` | `src/vocab.css`、`scripts/import_vocab_1200.py`（教育部基本 1200 字彙、單字卡 TTS、三種測驗模式、錯字本與帳號隔離） | tests/test_vocab.py |
 | 題庫匯入及重建 | `scripts/bank_cli.py`、`question_bank.py` | `.agents/skills/question-bank-ingest/SKILL.md`（原檔入庫專屬 Skill）、`scripts/pdf_digitizer.py`（Symbol/PUA 轉碼、雙欄程式碼與純插圖裁切）、`scripts/digitize_gsat.py`、`scripts/upgrade_term_ready.py`、`scripts/build_bank.py`、`scripts/rebuild_questions.sh`、`scripts/rebuild_questions.py`、`scripts/catalog_store.py`、`tests/test_question_bank.py` | 單卷增量 Upsert、題目品質與匯入安全測試 |
 | 學測擷取及完整原卷資料驗證 | `scripts/extract_all_gsat.py` | `scripts/material_inventory.py`（綁定題庫快照的缺件清單與原卷答案標示）、`scripts/audit_exam_materials.py`、`scripts/build_exam_materials.py`、`tests/test_exam_materials.py` | 私人候選資料的雜湊、頁數、題號與權限檢查 |
 | 題目校對及改編匯入 | `scripts/apply_question_reviews.py`（從來源範圍重現已核對附圖） | `scripts/question_quality.py`（內容指紋）、`scripts/repair_question_materials.py`（來源裁切與已填解答遮除）、`scripts/pdf_review_text.py`（基線選取已核對 PDF 文字）、`scripts/visual_materials.py`（原卷附圖恢復與雜湊閘門）、`scripts/apply_answer_evidence.py`（只修來源可核對的答案）、`scripts/audit_question_db.py`、私人校對紀錄 `data/private/` | tests/test_question_quality.py；tests/test_authored_answers.py |
-| MCP 全資料讀取、筆記管理及對話摘要 | `study_mcp.py` | `notes_mcp.py`、`src/Mcp.tsx`、`MCP.md`、共用 Auth OAuth | tests/test_mcp.py；tests/browser |
+| MCP 全資料讀取及對話摘要 | `study_mcp.py` | `src/Mcp.tsx`、`MCP.md`、共用 Auth OAuth | tests/test_mcp.py；tests/browser |
 | 測試資料隔離與保留 | `pytest.ini` | `scripts/test_server.py`（瀏覽器隔離服務） | pytest 只收集 tests/，成功暫存自動移除 |
 | 部署及反向代理 | `deploy/study.service` | `deploy/nginx-location.conf`、`README.md` | /study/api/health |
 
@@ -24,7 +24,7 @@
 
 正式入口 https://nex11.me/study/，study.service 工作目錄 /home/ubuntu/nex11/study，loopback 8160。建置已驗證前端後按需重啟 study.service；檢查 /study/api/health、未登入 catalog=401、SPA 與 hashed assets=200。
 
-筆記入口：`/study/#notes` 提供知識檢視與分類；`/study/editor/` 提供獨立編輯工作區。私人 Git bare 快取、索引與遷移預覽位於 `data/private/`，不提交。
+筆記功能已拆分至獨立服務 `/home/ubuntu/nex11/note`（入口 `https://nex11.me/note/`、`note.service`、loopback `8161`）。
 
 網站稽核修復追蹤：`docs/SITE_REPAIR_PROGRESS.md` 記錄完整範圍、驗收與未完成事項。
 
@@ -32,6 +32,17 @@
 
 每輪修改後核對並新增一筆，最多 20 筆，最新在前；純討論與唯讀查詢不新增。
 
+- 2026-12-25：整合可靠性與行動端修正並讓單字測試自給自足：修正 `scripts/import_vocab_1200.py` 預設字庫路徑回退至封存路徑與環境變數，改寫 `tests/test_vocab.py` 使用暫存合成 fixture SQLite 避免依賴外部倉庫；導入 `src/request.ts`、`src/sessionWork.ts` 草稿衝突與逾時保護、`library.py` 與 `src/Library.tsx` 原卷進度併發比較保存、`src/Mcp.tsx` 分頁去重防護，以及 `src/InstallPrompt.tsx`／`src/main.tsx`／`src/style.css` WebView 獨立安裝偵測與手機版排版修正。
+- 2026-12-25：完成獨立「國中 1200 單字」前後端功能與管理員跨帳號 MCP 派卷：`vocab.py` 新增 `vocab_sessions`／`study_users` 與 8 個單字 REST API（主題分組、單字卡評分、星號、看英選中／看中選英／聽音選字／混合測驗、錯字本與嚴格 `user_id` 隔離）；`src/Vocab.tsx`、`src/vocab.css` 與 `src/main.tsx` 新增單字專區、Web Speech API 英聽發音與首頁指派單字卷入口；`study_mcp.py` 擴充至 19 個工具（新增 `list_study_users`、`list_vocab_groups`、`search_vocab_words`、`create_vocab_quiz_session`、`get_vocab_progress`，並支援管理員以 `target_user`／`target_user_ids`／`all` 跨帳號派卷與檢視報告，非管理員嚴格回傳 403）。
+
+- 2026-12-25：新增 `vocab.py`、`scripts/import_vocab_1200.py` 與 `tests/test_vocab.py`，於 `data/study.db` 建立 `vocab_words`、`vocab_user_progress`、`vocab_quiz_attempts` 三張資料表，自 `/home/ubuntu/nex11/word/junior_vocabulary.db` 冪等匯入 1,262 筆教育部基本 1200 單字（48 個主題分組、每組 21–30 字，已排除 52 個縮短形與 2 筆重複縮寫並清理重複釋義）。
+
+- 2026-12-24：擴充 `study_mcp.py` 至 14 個工具（新增 `batch_read_questions`、`set_question_audit`、`create_quiz_session`、`list_custom_quizzes`、`get_session_report`、`mark_quiz_reviewed` 與 `search` 篩選／精簡模式），建立共用冪等 schema 升級 `ensure_quiz_schema`（`sessions` 新欄位、`question_audits` 表、`attempts.skipped_broken`/`uncertain`）；`app.py` 支援 `GET /study/api/ai-quizzes`、一般隨機抽題排除 `flagged`、作答略過跑版題不計錯並自動標記；`src/main.tsx` 與 `src/style.css` 新增 `?session=<id>` 直達連結、首頁「AI 指派測驗」區（今日／待完成與收合歷史題本）、倒數計時與作答快捷鈕（「沒把握／猜的」、「題目有誤・略過不計分」）。
+
+- 2026-12-21：將筆記功能完整拆分至獨立服務 `/home/ubuntu/nex11/note`（`note.service`、port 8161、nginx `/note/`），並從 `study` 移除 `notes.py`、`notes_vault.py`、`notes_mcp.py`、`src/Notes.tsx`、`src/notes.css` 與舊筆記 MCP 工具及測試。
+
+- 2026-12-17：新增 `scripts/build_apcs_python_adapted.py` 將 43 題不重複之 2016–2017 歷屆 APCS C 觀念題等價改寫為 Python 3 並逐題實跑驗證（`歷屆改寫-Python`，APCS 觀念題總計 178 題，其中 Python 73 題、C 105 題），同步整合至 `scripts/import_apcs.py` 與 `data/study.db` 支援單題與整卷互動刷題；`src/Apcs.tsx` 觀念（理論）題預設改為語言入口卡片（Python／C），比照資訊類入口點選語言後才展開場次與題目列表，並提供返回語言選擇。
+- 2026-12-17：APCS 理論（觀念）題程式碼改以純文字黑色等寬區塊（`.plain-code-block`）呈現，移除深色終端機視窗樣式（`src/MathText.tsx`、`src/Apcs.tsx`、`src/style.css`、`src/apcs.css`），觀念題列表預設改為優先依程式語言（Python／C）分類與分組；修復 `scripts/pdf_digitizer.py` 的 APCS 雙欄擷取邏輯（濾除頁底頁碼殘留與縮排偏移、分離 `x>=165` 右欄程式碼避免被選項吞噬、保留左欄內嵌函式縮排、還原 2016-03 第 6 題 `data='a'` 資料表與串列圖，並保護題幹中的 `<condition>`、底線變數名與星號圖案免被 Markdown 吃字），重新擷取並發布全部 5 份／135 題 APCS 觀念題。
 - 2026-12-16：重整題庫 DB 為統一關聯索引層（`question_bank.py`：`exam_papers`、`question_passages`、`question_catalog`、`taxonomy_tags`、`question_fts`），新增單卷增量管理 CLI（`scripts/bank_cli.py`）與原檔入庫 Skill（`.agents/skills/question-bank-ingest/SKILL.md`）；全面電子化 APCS 觀念題 135 題（移除原版截圖）與學測 111–115 共 35 份／1,271 題（僅必看圖題裁切純插圖），並批次修復升級 832 題段考題為 `ready`；前後端新增段考／學測／APCS 原考卷順序整份作答與多維度篩選介面（`src/GsatPractice.tsx`、`app.py`、`src/main.tsx`、`src/Apcs.tsx`）。
 - 2026-12-05：精簡首頁題組入口為最常用的 APCS、段考、CTF 與前 4 個常用段考科目，新增多層詳細類別篩選彈窗（`src/CategoryPicker.tsx`）支援直達各細分類；APCS 新增觀念（理論）／實作與初級／中級／中高級／高級分級衍生欄位（`apcs.py`）及階層分組篩選面板，CTF 系列補齊難度分級篩選與深層連結。
 - 2026-11-17：補全 APCS 歷屆觀念（程式識讀 135 題，含逐題原卷裁切與去紅字版面）與實作題庫（135 題，補入 2018-06、2018-10 及 2026-06 初／中級試題、解題核心思路與 41 題 gVisor 沙盒驗證評測），整合 IDE 程式碼檢視並保留 24 題原創練習。

@@ -72,6 +72,30 @@ def concept_pdfs(private, owner):
                 'answer_evidence': {'color': 'red'},
                 'judge_ready': True, 'judge_label': '題本答案判分',
             })
+    adapted_path = private/'staging/apcs/歷屆改寫-Python.paper.json'
+    if adapted_path.exists():
+        pkg = json.loads(adapted_path.read_text(encoding='utf-8'))
+        exam = pkg['paper']['variant']
+        file_sha = sha(adapted_path)
+        for q in pkg.get('questions', []):
+            number = int(q['paper_order'])
+            body = q['stem']
+            choices = q['choices']
+            correct = q['answer']
+            origin = q.get('origin_exam', '')
+            problems.append({
+                'id': q['source_id'], 'kind': 'concept',
+                'title': f'{exam} 程式識讀 第 {number} 題',
+                'exam': exam, 'number': number, 'language': 'Python', 'topic': q.get('topic') or topic(body),
+                'body': body, 'options': [c['value'] for c in choices], 'choices': choices,
+                'correct': correct,
+                'solution': q.get('explanation') or f'標準答案為 ({correct})。',
+                'assets': [], 'owner_user_id': owner, 'visibility': 'private',
+                'sources': [{'url': 'https://apcs.csie.ntnu.edu.tw/', 'label': f'歷屆 APCS 觀念題等價改寫（原題：{origin}）', 'sha256': file_sha}],
+                'content_status': '歷屆 C 觀念題等價改寫為 Python 3（已實跑 Python 3 驗證）',
+                'answer_evidence': {'verified': 'python3_exec', 'origin': origin},
+                'judge_ready': True, 'judge_label': 'Python 3 實跑驗證判分',
+            })
     return problems
 
 

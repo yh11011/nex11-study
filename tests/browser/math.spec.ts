@@ -35,7 +35,7 @@ test('unsupported math stays visible; plain HTML and unsafe links cannot execute
   expect(dialogs).toBe(0);
 });
 
-test('APCS code questions render IDE-like code view with numbered lines and clear line breaks', async ({page}) => {
+test('APCS code questions render plain black monospace code without terminal chrome', async ({page}) => {
   await page.goto('/study/');
   await page.getByLabel('帳號或 Email').fill('apcs-ide-student');
   await page.getByLabel('密碼', {exact:true}).fill('study-test-password');
@@ -43,13 +43,11 @@ test('APCS code questions render IDE-like code view with numbered lines and clea
   await expect(page.getByRole('heading', {name:'今天，往前一點點。'})).toBeVisible();
   await page.goto('/study/#practice/APCS/' + encodeURIComponent('程式識讀'));
   await page.getByRole('button', {name:'開始練習', exact:true}).click();
-  const ideBlock = page.locator('.ide-code-block').first();
-  await expect(ideBlock).toBeVisible();
-  await expect(ideBlock.locator('.ide-code-header')).toContainText('main.py');
-  await expect(ideBlock.locator('.ide-code-header')).toContainText('Python 3');
-  const lines = ideBlock.locator('.ide-code-line');
-  expect(await lines.count()).toBeGreaterThanOrEqual(3);
-  await expect(lines.nth(0)).toHaveAttribute('data-line', '1');
-  await expect(lines.nth(1)).toHaveAttribute('data-line', '2');
-  await expect(lines.nth(2)).toHaveAttribute('data-line', '3');
+  const codeBlock = page.locator('.plain-code-block').first();
+  await expect(codeBlock).toBeVisible();
+  await expect(page.locator('.ide-code-block')).toHaveCount(0);
+  const text = await codeBlock.innerText();
+  expect(text.split('\n').length).toBeGreaterThanOrEqual(3);
+  const color = await codeBlock.evaluate(el => getComputedStyle(el).color);
+  expect(color).toBe('rgb(17, 17, 17)');
 });

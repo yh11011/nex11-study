@@ -41,14 +41,15 @@ import "katex/dist/katex.min.css";
 import "./style.css";
 const Library = React.lazy(() => import("./Library").then(m => ({default:m.Library})));
 const Apcs = React.lazy(() => import("./Apcs").then(m => ({default:m.Apcs})));
-const Notes = React.lazy(() => import("./Notes").then(m => ({default:m.Notes})));
 import { GsatPractice, TermPaperPicker, type ExamPaper } from "./GsatPractice";
 import { Motorcycle } from "./Motorcycle";
+import { Vocab } from "./Vocab";
 import { Mcp } from "./Mcp";
 import { InstallPrompt } from "./InstallPrompt";
 import { CategoryPicker, type CategoryTab } from "./CategoryPicker";
 import { useSwipe } from "./useSwipe";
 import { useSessionWork, hasAnswer } from "./sessionWork";
+import { requestWithTimeout, readApiResponse } from "./request";
 import { parseQuestion } from "./presentation";
 
 type Question = {
@@ -93,6 +94,7 @@ type Work = {
   confidence: string;
   elapsed: number;
   revision: number;
+  uncertain?: boolean;
 };
 type Attempt = {
   id: string;
@@ -112,15 +114,44 @@ type Attempt = {
   created: number;
   elapsed: number;
   reason: string;
+  skipped_broken?: boolean;
+  uncertain?: boolean;
 };
 type Session = {
   completed: boolean;
   id: string;
   cursor?: string;
+  source?: string;
+  title?: string;
+  note?: string;
+  scheduled_date?: string;
+  slot?: string;
+  time_limit_sec?: number;
+  reviewed?: boolean;
+  review_note?: string;
   questions: Question[];
   drafts: Record<string, Work>;
   attempts: Attempt[];
   filters: { subject: string; track?: string; mode?: string; paper_id?: string; paper_title?: string };
+};
+type AiQuiz = {
+  id: string;
+  quiz_type?: "question" | "vocab";
+  title: string;
+  note: string;
+  scheduled_date: string;
+  slot: string;
+  time_limit_sec: number;
+  mode: string;
+  total_questions: number;
+  answered_count: number;
+  skipped_broken_count: number;
+  correct_count: number;
+  uncertain_count: number;
+  completed: boolean;
+  reviewed: boolean;
+  review_note: string;
+  created: number;
 };
 type Summary = {
   completed?: boolean;
@@ -231,7 +262,16 @@ function formatAnswer(a: string | string[]) {
 }
 function App() {
   const [token, setToken] = useState(localStorage.getItem("study_token") || "");
-  const [route, setRoute] = useState(location.hash.slice(1) || "home");
+  const [route, setRoute] = useState(() => {
+    const sp = new URLSearchParams(location.search);
+    const sidParam = sp.get("session");
+    if (sidParam) {
+      const target = "session/" + sidParam;
+      location.hash = target;
+      return target;
+    }
+    return location.hash.slice(1) || "home";
+  });
   const [access,setAccess]=useState<{gsat:boolean;ctf:boolean}|null>(null);
   const [account,setAccount]=useState<{username:string;role:string}|null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null),
@@ -263,16 +303,8 @@ function App() {
         ...init.headers,
       },
     });
-    const body = await r.json().catch(() => ({ detail: "伺服器回應異常" }));
-    if (!r.ok) {
-      if (r.status === 401) {
-        setExpired(true);
-      }
-      throw Object.assign(new Error(
-        typeof body.detail === "string" ? body.detail : "請確認輸入內容",
-      ), {status: r.status});
-    }
-    return body;
+    if (r.status === 401) setExpired(true);
+    return readApiResponse(r);
   };
   useEffect(() => {
     const fn = () => setRoute(location.hash.slice(1) || "home");
@@ -316,12 +348,11 @@ function App() {
     navigate("home");
   };
   const updated = () => setRefresh((v) => v + 1);
-  const editor = location.pathname.replace(/\/$/, "") === "/study/editor";
   const [routePath, routeQuery = ""] = route.split("?");
   const routeParts = routePath.split("/");
-  const active = editor && routePath !== "login" ? "notes" : routeParts[0];
+  const active = routeParts[0];
   return (
-    <div className={editor ? "shell editor-shell" : "shell"}>
+    <div className="shell">
       <aside className="sidebar">
         <a className="brand" href="#home">
           <span className="brand-icon">
@@ -335,16 +366,16 @@ function App() {
         <nav>
           {[
             ["home", "學習首頁", House],
+            ["vocab", "國中 1200 單字", Languages],
             ["practice", "段考練習", BookOpen],
             ["gsat", "學測", BookMarked],
             ["information", "資訊類", Code2],
             ["motorcycle", "機車筆試", MapPin],
-            ["notes", "Markdown 筆記", BookMarked],
             ["mcp", "AI 連接與摘要", Globe2],
             ["review", "錯題複習", RotateCcw],
             ["analytics", "學習分析", ChartNoAxesCombined],
             ["history", "作答紀錄", History],
-          ].filter(([p]) => (p !== "gsat" || access?.gsat) && (p !== "notes" || account?.role !== "guest")).map(([p, l, I]) => {
+          ].filter(([p]) => p !== "gsat" || access?.gsat).map(([p, l, I]) => {
             const Icon = I as typeof House;
             return (
               <a
@@ -391,6 +422,7 @@ function App() {
               : (
                   {
                     home: "學習首頁",
+                    vocab: "國中 1200 單字",
                     apcs: "APCS 題庫",
                     ctf: "CTF 資安",
                     gsat: "學測刷題",
@@ -403,7 +435,6 @@ function App() {
                     analytics: "學習分析",
                     history: "作答紀錄",
                     mcp: "AI 連接與摘要",
-                    notes: editor ? "筆記工作區" : "知識庫",
                   } as Record<string, string>
                 )[active] || "Study"}
           </span>
@@ -436,8 +467,15 @@ function App() {
             {active === "gsat-archive" && (access?.gsat ? <React.Suspense fallback={<p role="status">正在載入原卷備查…</p>}><Library key={token+"gsat-archive"} track="gsat" initialQuery={routeQuery} api={api} token={token}/></React.Suspense> : <p>此帳號沒有可存取的學測資料。</p>)}
             {active === "ctf" && <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"ctf"} track="ctf" initialQuery={routeQuery} api={api} token={token} /></React.Suspense>}
             {active === "motorcycle" && <Motorcycle key={uid} api={api} />}
+            {active === "vocab" && (
+              <Vocab
+                key={uid}
+                api={api}
+                initialSessionId={routeParts[1] === "session" ? routeParts[2] : undefined}
+                onNavigate={navigate}
+              />
+            )}
             {active === "mcp" && <Mcp key={uid} api={api} />}
-            {active === "notes" && <React.Suspense fallback={<p>正在載入筆記工作區…</p>}><Notes key={uid} api={api} uid={uid} editor={editor} /></React.Suspense>}
             {active === "apcs" && <React.Suspense fallback={<p>載入 APCS…</p>}><Apcs key={uid} api={api} uid={uid} token={token} initialId={routeParts[1]} initialQuery={routeQuery} /></React.Suspense>}
             {active === "information" && <><h1>資訊類</h1><div className="subject-grid"><button className="subject-card" onClick={() => navigate("apcs")}><h2>APCS</h2><p>程式識讀、演算法與資料結構</p></button><button className="subject-card" onClick={() => navigate("ctf")}><h2>CTF</h2><p>CSAW 題庫、旗標驗證與五日練習</p></button></div></>}
             {active === "home" && (
@@ -447,6 +485,8 @@ function App() {
                 sessions={sessions}
                 showGsat={Boolean(access?.gsat)}
                 onOpenPicker={openCategoryPicker}
+                api={api}
+                refreshKey={refresh}
               />
             )}
             {(active === "practice" || active === "review") && (
@@ -628,14 +668,47 @@ function Home({
   catalog,
   sessions,
   onOpenPicker,
+  api,
+  refreshKey,
 }: {
   stats: Analytics;
   catalog: Catalog | null;
   sessions: Summary[];
   showGsat: boolean;
   onOpenPicker: (tab?: CategoryTab) => void;
+  api: Api;
+  refreshKey: number;
 }) {
+  const [aiQuizzes, setAiQuizzes] = useState<AiQuiz[]>([]);
+  useEffect(() => {
+    let alive = true;
+    api("/ai-quizzes")
+      .then((rows: AiQuiz[]) => {
+        if (alive && Array.isArray(rows)) setAiQuizzes(rows);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [refreshKey]);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const slotLabels: Record<string, string> = { main: "主科", sub: "副科", extra: "加練" };
+  const activeQuizzes = aiQuizzes.filter((q) => !q.completed || q.scheduled_date === todayStr);
+  const historyQuizzes = aiQuizzes.filter((q) => q.completed && q.scheduled_date !== todayStr);
+  const quizProgressText = (q: AiQuiz) => {
+    if (q.completed) return "已完成";
+    if (q.answered_count > 0) return `進行中 ${q.answered_count}/${q.total_questions}`;
+    return "未開始";
+  };
+  const quizAccuracyText = (q: AiQuiz) => {
+    const denom = Math.max(0, q.answered_count - q.skipped_broken_count);
+    if (!denom) return "—";
+    return `${Math.round((q.correct_count / denom) * 100)}%`;
+  };
   const unfinished = sessions.find((s) => !s.completed && s.submitted < s.questions.length);
+  const isInstalledApp =
+    typeof window !== "undefined" &&
+    (window.matchMedia("(display-mode: standalone)").matches ||
+      (window.navigator as any).standalone === true ||
+      /; wv\)|\bwv\b/i.test(window.navigator.userAgent));
   const examSubjects = (catalog?.subjects || []).filter((s) => s.name !== "APCS");
   const recentOrder = [
     ...new Set([
@@ -652,6 +725,69 @@ function Home({
 
   return (
     <>
+      {aiQuizzes.length > 0 && (
+        <section className="ai-quiz-section" aria-label="AI 指派測驗">
+          <div className="ai-quiz-header">
+            <div>
+              <div className="eyebrow">AI 指派測驗</div>
+              <h2>今日任務與專屬練習本</h2>
+            </div>
+          </div>
+          {activeQuizzes.length > 0 && (
+            <div className="ai-quiz-grid">
+              {activeQuizzes.map((q) => (
+                <button
+                  key={q.id}
+                  type="button"
+                  className={`ai-quiz-card ${q.completed ? "is-done" : ""}`}
+                  onClick={() => navigate(q.quiz_type === "vocab" ? "vocab/session/" + q.id : "session/" + q.id)}
+                >
+                  <div className="ai-quiz-meta">
+                    {q.quiz_type === "vocab" ? (
+                      <span className="ai-slot-badge slot-extra">1200 單字</span>
+                    ) : (
+                      q.slot && <span className={`ai-slot-badge slot-${q.slot}`}>{slotLabels[q.slot] || q.slot}</span>
+                    )}
+                    {q.scheduled_date && <span className="ai-quiz-date">{q.scheduled_date}</span>}
+                    <span className="ai-quiz-progress">{quizProgressText(q)}</span>
+                    {q.time_limit_sec > 0 && (
+                      <span className="ai-quiz-timer"><Clock size={12} /> {Math.round(q.time_limit_sec / 60)} 分鐘</span>
+                    )}
+                  </div>
+                  <h3>{q.title || "AI 指派測驗"}</h3>
+                  {q.note && <p className="ai-quiz-note">{q.note}</p>}
+                  <div className="ai-quiz-footer">
+                    <span>共 {q.total_questions} 題{q.skipped_broken_count > 0 ? ` · 略過 ${q.skipped_broken_count}` : ""}</span>
+                    <span className="ai-quiz-cta">{q.completed ? "重開檢視" : q.answered_count > 0 ? "繼續作答" : "開始作答"} <ArrowRight size={14} /></span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+          {historyQuizzes.length > 0 && (
+            <details className="ai-quiz-history">
+              <summary>已完成歷史題本（{historyQuizzes.length}）</summary>
+              <div className="ai-quiz-history-list">
+                {historyQuizzes.map((q) => (
+                  <button
+                    key={q.id}
+                    type="button"
+                    className="ai-quiz-history-row"
+                    onClick={() => navigate(q.quiz_type === "vocab" ? "vocab/session/" + q.id : "session/" + q.id)}
+                  >
+                    <span className="ai-quiz-history-title">{q.title || "AI 指派測驗"}</span>
+                    <span className="ai-quiz-history-meta">{q.scheduled_date || "—"}</span>
+                    <span className="ai-quiz-history-meta">正確率 {quizAccuracyText(q)}</span>
+                    <span className={`ai-review-badge ${q.reviewed ? "is-reviewed" : "is-pending"}`}>
+                      {q.reviewed ? "已復盤" : "待復盤"}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
+        </section>
+      )}
       <div className="page-heading">
         <div>
           <div className="eyebrow">YOUR LEARNING JOURNEY</div>
@@ -668,6 +804,11 @@ function Home({
         </button>
       </div>
       <div className="subject-grid learning-tracks">
+        <button className="subject-card" onClick={() => navigate("vocab")}>
+          <span className="subject-en">MOE 1200 VOCABULARY</span>
+          <h2>國中 1200 單字</h2>
+          <p>48 組主題單字卡、英聽發音、三種測驗與自動錯字本</p>
+        </button>
         <button className="subject-card" onClick={() => navigate("apcs")}>
           <span className="subject-en">APCS · 觀念與實作</span>
           <h2>APCS</h2>
@@ -737,6 +878,7 @@ function Home({
           <span className="spark s2">✦</span>
         </div>
       </section>
+      {!isInstalledApp && (
       <section className="app-qr-section" aria-label="手機 App 掃碼下載">
         <div className="app-qr-container">
           <div className="app-qr-code-box">
@@ -775,6 +917,7 @@ function Home({
           </div>
         </div>
       </section>
+      )}
       <div className="stats-grid">
         {[
           [BookOpen, stats.unique, "已練習題目", "以不同題目計算"],
@@ -1125,11 +1268,26 @@ function SessionPage({sid, token, uid, api, updated}: {
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewError, setReviewError] = useState(false);
   const [retry, setRetry] = useState(false);
+  const [snapshotStored, setSnapshotStored] = useState(true);
+  const [skipNotice, setSkipNotice] = useState('');
+  const [timeLeftSec, setTimeLeftSec] = useState<number | null>(null);
   const submitting = useRef(false);
   const pending = useRef<{submission_id: string; answers: Record<string, Work>} | null>(null);
   const pendingKey = `study_submission:${uid}:${sid}`;
   const drafts = useSessionWork(uid, sid, api);
   const completed = !!session && (session.completed || session.attempts.length === session.questions.length);
+  const persistPending = () => {
+    if (!pending.current) return;
+    try {
+      localStorage.setItem(pendingKey, JSON.stringify(pending.current));
+      setSnapshotStored(true);
+    } catch { setSnapshotStored(false); }
+  };
+  const discardPending = () => {
+    pending.current = null;
+    setSnapshotStored(true);
+    try { localStorage.removeItem(pendingKey); } catch {}
+  };
   const load = async () => {
     try {
       const s: Session = await api('/sessions/' + sid);
@@ -1138,7 +1296,7 @@ function SessionPage({sid, token, uid, api, updated}: {
       const done = s.completed || s.attempts.length === s.questions.length;
       if (done) {
         drafts.clear(s);
-        localStorage.removeItem(pendingKey);
+        discardPending();
         const target = decodeURIComponent(location.hash.split('/')[2] || '');
         const ids = s.questions.filter(q => s.attempts.some(a => a.question_id === q.id)).map(q => q.id);
         if (target && ids.includes(target)) {
@@ -1146,7 +1304,7 @@ function SessionPage({sid, token, uid, api, updated}: {
         } else setView('summary');
       } else {
         try { pending.current = JSON.parse(localStorage.getItem(pendingKey) || 'null'); } catch {}
-        if (pending.current) { setRetry(true); setConfirm(true); }
+        if (pending.current) { drafts.pause(); setRetry(true); setConfirm(true); }
         const target = decodeURIComponent(location.hash.split('/')[2] || s.cursor || '');
         const i = target ? s.questions.findIndex(q => q.id === target)
           : s.questions.findIndex(q => !s.attempts.some(a => a.question_id === q.id));
@@ -1161,6 +1319,46 @@ function SessionPage({sid, token, uid, api, updated}: {
       method: 'PUT', body: JSON.stringify({question_id: session.questions[index].id}),
     }).catch(() => {});
   }, [session?.id, index, view]);
+  useEffect(() => {
+    if (!session || view !== 'work' || completed || !session.time_limit_sec) {
+      setTimeLeftSec(null);
+      return;
+    }
+    setTimeLeftSec((prev) => (prev === null ? session.time_limit_sec || 0 : prev));
+    const timer = setInterval(() => {
+      if (!document.hidden) setTimeLeftSec((prev) => (prev === null ? null : Math.max(0, prev - 1)));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [session?.id, session?.time_limit_sec, view, completed]);
+  const skipBrokenQuestion = async (qid: string) => {
+    if (!session || busy) return;
+    const w = drafts.works[qid] || {answer: [], note: '', confidence: '', elapsed: 0, revision: 0};
+    setBusy(true);
+    setError('');
+    try {
+      const a: Attempt = await api(`/sessions/${sid}/attempts/${qid}`, {
+        method: 'POST',
+        body: JSON.stringify({
+          submission_id: crypto.randomUUID(),
+          answer: w.answer,
+          note: w.note,
+          confidence: w.confidence,
+          elapsed: w.elapsed || 0,
+          uncertain: Boolean(w.uncertain),
+          skipped_broken: true,
+          broken_reason: '學生作答回報題目有誤・略過',
+        }),
+      });
+      onAttempt(a);
+      setSkipNotice('已標記排除此題，不計入正確率與錯題');
+      setTimeout(() => setSkipNotice(''), 3500);
+      if (index < session.questions.length - 1) setIndex(i => Math.min(session.questions.length - 1, i + 1));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   const onAttempt = (a: Attempt) => {
     setSession(s => s ? {...s, attempts: [...s.attempts.filter(x => x.id !== a.id), a]} : s);
     updated();
@@ -1185,37 +1383,38 @@ function SessionPage({sid, token, uid, api, updated}: {
     if (!session || submitting.current) return;
     submitting.current = true; setBusy(true); setError('');
     try {
-      const works = await drafts.freeze();
+      // A retry uses its immutable snapshot, independent of newer drafts.
       if (!pending.current) {
+        const works = await drafts.freeze();
         const answers = Object.fromEntries(Object.entries(works).filter(([, w]) => hasAnswer(w)));
         const snapshot = {submission_id: crypto.randomUUID(), answers};
-        // Persist before sending, so a lost response can be safely retried after reload.
-        localStorage.setItem(pendingKey, JSON.stringify(snapshot));
+        // Keep the immutable snapshot even if browser storage cannot write it.
         pending.current = snapshot;
+        persistPending();
+      } else if (!snapshotStored) {
+        persistPending();
       }
-      const result = await api(`/sessions/${sid}/submit`, {method: 'POST', body: JSON.stringify(pending.current)});
+      const result = await requestWithTimeout(api, `/sessions/${sid}/submit`, {method: 'POST', body: JSON.stringify(pending.current)});
       setSession({...session, completed: true, attempts: result.attempts});
       drafts.clear(session);
-      try { localStorage.removeItem(pendingKey); } catch {}
-      pending.current = null; setRetry(false); setConfirm(false); setView('summary'); updated();
+      discardPending(); setRetry(false); setConfirm(false); setView('summary'); updated();
     } catch (e) {
       setError((e as Error).message);
       if ((e as Error & {status?: number}).status === 409) {
         try {
-          const latest: Session = await api('/sessions/' + sid);
+          const latest: Session = await requestWithTimeout(api, '/sessions/' + sid);
           if (latest.completed) {
             setSession(latest); drafts.clear(latest);
-            localStorage.removeItem(pendingKey); pending.current = null;
+            discardPending();
             setRetry(false); setConfirm(false); setView('summary'); updated();
             return;
           }
           setSession(latest); drafts.initialize(latest);
-          pending.current = null; localStorage.removeItem(pendingKey);
+          discardPending();
         } catch { /* Keep the same snapshot when reconciliation is unavailable. */ }
       }
       if ([413, 422].includes((e as Error & {status?: number}).status || 0)) {
-        pending.current = null;
-        try { localStorage.removeItem(pendingKey); } catch {}
+        discardPending();
       }
       setRetry(!!pending.current);
       if (!pending.current) drafts.resume();
@@ -1239,8 +1438,9 @@ function SessionPage({sid, token, uid, api, updated}: {
     return () => { window.removeEventListener('keydown', handle); previous?.focus(); };
   }, [confirm, busy, retry]);
   if (!session) return error ? <div role="alert">{error}<button onClick={() => void load()}>重新載入</button></div> : <div className="loading">正在準備你的練習…</div>;
-  const answered = session.questions.filter(q => session.attempts.some(a => a.question_id === q.id) || hasAnswer(drafts.works[q.id])).length;
-  const missing = session.questions.filter(q => !session.attempts.some(a => a.question_id === q.id) && !hasAnswer(drafts.works[q.id]));
+  const shownWorks = retry && pending.current ? pending.current.answers : drafts.works;
+  const answered = session.questions.filter(q => session.attempts.some(a => a.question_id === q.id) || hasAnswer(shownWorks[q.id])).length;
+  const missing = session.questions.filter(q => !session.attempts.some(a => a.question_id === q.id) && !hasAnswer(shownWorks[q.id]));
   if (view === 'summary') {
     const autos = session.attempts.filter(a => a.method === 'auto');
     const unanswered = session.questions.filter(q => !session.attempts.some(a => a.question_id === q.id));
@@ -1275,39 +1475,79 @@ function SessionPage({sid, token, uid, api, updated}: {
   const reviewing = view === 'review';
   const length = reviewing ? reviewIds.length : session.questions.length;
   const isPaperMode = session.filters.mode === 'paper' || Boolean(session.filters.paper_id);
-  const sessionHeading = session.filters.paper_title
-    ? `${session.filters.paper_title}${reviewing ? ' · 檢討' : ' · 整份考卷'}`
-    : `${session.filters.subject}${reviewing ? '檢討' : '練習'}`;
+  const isAiQuiz = session.source === 'ai';
+  const sessionHeading = isAiQuiz && session.title
+    ? `${session.title}${reviewing ? ' · 檢討' : ''}`
+    : session.filters.paper_title
+      ? `${session.filters.paper_title}${reviewing ? ' · 檢討' : ' · 整份考卷'}`
+      : `${session.filters.subject}${reviewing ? '檢討' : '練習'}`;
   return <>
-    <div className="session-title"><div><h1>{sessionHeading}</h1></div>
+    <div className="session-title">
+      <div>
+        <h1>{sessionHeading}</h1>
+        {isAiQuiz && session.note && <p className="ai-session-note">{session.note}</p>}
+      </div>
+      {isAiQuiz && timeLeftSec !== null && !reviewing && (
+        <div className={`ai-countdown ${timeLeftSec === 0 ? "is-over" : ""}`} role="status">
+          <Clock size={14} />
+          {timeLeftSec === 0
+            ? "建議時間已到（仍可繼續作答）"
+            : `剩餘 ${Math.floor(timeLeftSec / 60)}:${String(timeLeftSec % 60).padStart(2, "0")}`}
+        </div>
+      )}
       {reviewing && <div className="actions"><button className="secondary" disabled={reviewBusy} onClick={() => startReview(!reviewAll)}>{reviewAll ? '只看錯題與待自評' : '查看全部已答題'}</button><button className="secondary" disabled={reviewBusy} onClick={() => setView('summary')}>回到成果</button></div>}
     </div>
+    {skipNotice && <div className="notice" role="status">{skipNotice}</div>}
     <div className="progress-meta"><span>{length ? `第 ${index + 1} / ${length} 題${isPaperMode && current?.section_title ? ` · ${current.section_title}` : ''}` : '沒有需要檢討的題目'}</span><span>{reviewing ? '← → 切換檢討題目' : `已填答 ${answered} / ${session.questions.length} 題`}</span></div>
     <div className="progress-track"><span style={{width: `${answered / session.questions.length * 100}%`}} /></div>
     {!reviewing && <div className="question-nav">{session.questions.map((q, i) => {
       const rawNum = isPaperMode ? (q.display_number || q.number || String(i + 1)) : String(i + 1);
       const navLabel = rawNum.replace(/^0+(?=\d)/, '');
       return <button key={q.id} title={`第 ${navLabel} 題`} aria-label={`前往第 ${i + 1} 題`} aria-current={index === i ? 'step' : undefined}
-        disabled={busy || retry} className={(index === i ? 'current ' : '') + (session.attempts.some(a => a.question_id === q.id) || hasAnswer(drafts.works[q.id]) ? 'done' : '')}
+        disabled={busy || retry} className={(index === i ? 'current ' : '') + (session.attempts.some(a => a.question_id === q.id) || hasAnswer(shownWorks[q.id]) ? 'done' : '')}
         onClick={() => setIndex(i)}>{navLabel}</button>;
     })}</div>}
-    {!reviewing && !!drafts.errors.length && <div className="notice error" role="alert">{drafts.errors[0]} 答案仍保留於本頁。</div>}
+    {!reviewing && !retry && !!drafts.errors.length && <div className="notice error" role="alert">{drafts.errors[0]} 答案仍保留於本頁。</div>}
+    {!reviewing && !retry && Object.entries(drafts.conflicts).map(([qid, server]) => {
+      const number = session.questions.findIndex(q => q.id === qid) + 1;
+      const local = drafts.works[qid];
+      const showAnswer = (work: Work) => (Array.isArray(work.answer) ? work.answer.join('、') : work.answer) || '未填答';
+      return <section className="panel" role="group" aria-label={`第 ${number} 題草稿衝突`} key={qid}>
+        <h2>第 {number} 題：本機與伺服器草稿不同</h2>
+        <p>本機內容已保留。請比較後選擇，再繼續同步與交卷。</p>
+        <div className="actions">
+          {[{label: '本機', work: local}, {label: '伺服器', work: server}].map(({label, work}) => {
+            return <div key={label}><strong>{label}</strong>
+              <p style={{whiteSpace: 'pre-wrap', overflowWrap: 'anywhere'}}>答案：{showAnswer(work)}</p>
+              <p style={{whiteSpace: 'pre-wrap', overflowWrap: 'anywhere'}}>筆記：{work.note || '無'}</p>
+              <p>自信：{{sure: '確定', unsure: '不確定', guess: '猜測'}[work.confidence] || '未設定'} · 作答時間：{work.elapsed} 秒</p>
+            </div>;
+          })}
+        </div>
+        <div className="actions">
+          <button className="primary" disabled={busy || retry} onClick={() => drafts.resolve(qid, 'local')}>保留本機內容並同步</button>
+          <button className="secondary" disabled={busy || retry} onClick={() => drafts.resolve(qid, 'server')}>使用伺服器草稿</button>
+        </div>
+      </section>;
+    })}
     <div ref={swipeRef} className="session-swipe-area">
       {current && <QuestionWork key={current.id + token + view} q={current} sid={sid} token={token} api={api}
-        work={attempt ? {...attempt, revision: 0} : drafts.works[current.id]} attempt={attempt} reviewing={reviewing}
+        work={attempt ? {...attempt, revision: 0} : shownWorks[current.id]} attempt={attempt} reviewing={reviewing}
         locked={completed || busy || retry || confirm} onWork={partial => drafts.change(current.id, partial)} onAttempt={onAttempt}
+        onSkipBroken={() => void skipBrokenQuestion(current.id)}
         onMove={move} onReviewBusy={setReviewBusy} onReviewError={setReviewError} />}
     </div>
     <div className="question-bottom batch-toolbar">
       <button className="secondary" disabled={index === 0 || busy || retry || reviewBusy || reviewError} onClick={() => move(-1)}><ArrowLeft size={16} />上一題</button>
       <span>{reviewing ? '集中檢討' : '← → 切題 · 交卷前皆可修改'}</span>
       <button className="secondary" disabled={index >= length - 1 || busy || retry || reviewBusy || reviewError} onClick={() => move(1)}>下一題<ArrowRight size={16} /></button>
-      {!reviewing && <button className="primary" disabled={!answered || busy} onClick={() => setConfirm(true)}>{retry ? '重試交卷' : '交卷'}</button>}
+      {!reviewing && <button className="primary" disabled={!answered || busy || (!retry && Object.keys(drafts.conflicts).length > 0)} onClick={() => setConfirm(true)}>{retry ? '重試交卷' : '交卷'}</button>}
     </div>
     {confirm && <div className="batch-overlay"><section className="panel batch-dialog" role="dialog" aria-modal="true" aria-labelledby="batch-title" tabIndex={-1}>
       <h2 id="batch-title">{retry ? '確認交卷結果' : '確認交卷'}</h2>
       <p>已填答 {answered} 題，未填答 {missing.length} 題。交卷後答案將鎖定，{session.filters.subject === '機車筆試' ? '未答題會納入診斷缺口。' : '未答題不計錯。'}</p>
       {retry && <p>上次交卷尚未確認成功，請重試同一份答案。</p>}
+      {!snapshotStored && pending.current && <p role="alert" className="error">本機無法保存交卷快照；快照只保留於本頁。請勿關閉或重新載入，確認交卷完成後再離開。</p>}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="actions">
         <button className="primary" disabled={busy} onClick={() => void handIn()}>{busy ? '交卷中…' : retry ? '重試交卷' : '確認交卷'}</button>
@@ -1692,10 +1932,10 @@ function FeedbackModal({
   );
 }
 
-function QuestionWork({q, sid, token, api, work, attempt, reviewing, locked, onWork, onAttempt, onMove, onReviewBusy, onReviewError}: {
+function QuestionWork({q, sid, token, api, work, attempt, reviewing, locked, onWork, onAttempt, onSkipBroken, onMove, onReviewBusy, onReviewError}: {
   q: Question; sid: string; token: string; api: Api; work: Work; attempt?: Attempt;
   reviewing: boolean; locked: boolean; onWork: (partial: Partial<Work>) => void;
-  onAttempt: (a: Attempt) => void; onMove: (delta: number) => void;
+  onAttempt: (a: Attempt) => void; onSkipBroken: () => void; onMove: (delta: number) => void;
   onReviewBusy: (busy: boolean) => void; onReviewError: (error: boolean) => void;
 }) {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -1864,7 +2104,28 @@ function QuestionWork({q, sid, token, api, work, attempt, reviewing, locked, onW
         </div>
         {!reviewing ? (
           <>
-            {attempt && <p>此題先前已提交，答案已鎖定；交卷後一起檢討。</p>}
+            {attempt && (
+              <p>{attempt.skipped_broken ? '此題已標記有誤並略過（不計入正確率與錯題）。' : '此題先前已提交，答案已鎖定；交卷後一起檢討。'}</p>
+            )}
+            <div className="question-quick-actions">
+              <button
+                type="button"
+                disabled={disabled}
+                aria-pressed={Boolean(work.uncertain)}
+                className={`quick-action-btn ${work.uncertain ? 'is-active' : ''}`}
+                onClick={() => change({uncertain: !work.uncertain})}
+              >
+                沒把握／猜的
+              </button>
+              <button
+                type="button"
+                disabled={disabled}
+                className="quick-action-btn is-skip"
+                onClick={onSkipBroken}
+              >
+                題目有誤・略過不計分
+              </button>
+            </div>
             <details open={supplementOpen} onToggle={e => setSupplementOpen(e.currentTarget.open)}><summary>筆記與把握度（選填）</summary>
             <fieldset disabled={disabled}>
               <label className="field-title">

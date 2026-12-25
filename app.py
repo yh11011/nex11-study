@@ -128,6 +128,10 @@ def init_db():
         ''')
         init_unit_schema(c)
         init_bank_schema(c)
+        from vocab import ensure_vocab_schema
+        ensure_vocab_schema(c)
+        from study_mcp import ensure_quiz_schema
+        ensure_quiz_schema(c)
 
 
 def import_catalog():
@@ -308,7 +312,22 @@ def login(body: Login, response: Response):
         r = httpx.post(AUTH_URL + '/login', json=body.model_dump(), timeout=15)
         if r.status_code != 200:
             raise HTTPException(401 if r.status_code in (400,401,403) else 503, '登入失敗，請確認帳號密碼或稍後再試')
-        return r.json()
+        data = r.json()
+        try:
+            uinfo = data.get('user') or {}
+            token = data.get('access_token') or ''
+            claims = jwt.get_unverified_claims(token) if token else {}
+            uid_val = str(uinfo.get('id') or claims.get('sub') or '')
+            uname = str(uinfo.get('username') or claims.get('username') or body.username_or_email)
+            dname = str(uinfo.get('display_name') or claims.get('display_name') or '')
+            if uid_val and not uid_val.startswith('guest_'):
+                from vocab import record_study_user
+                with db() as c:
+                    role_row = c.execute('SELECT role FROM study_roles WHERE user_id=?', (uid_val,)).fetchone()
+                    record_study_user(c, uid_val, uname, dname, role_row['role'] if role_row else 'student')
+        except Exception:
+            pass
+        return data
     except httpx.HTTPError:
         raise HTTPException(503, '登入服務暫時無法使用')
 
@@ -329,7 +348,21 @@ def register(body: Login, response: Response):
     except httpx.HTTPError:
         raise HTTPException(503, '註冊服務暫時無法使用')
     if r.status_code == 200:
-        return r.json()
+        data = r.json()
+        try:
+            uinfo = data.get('user') or {}
+            token = data.get('access_token') or ''
+            claims = jwt.get_unverified_claims(token) if token else {}
+            uid_val = str(uinfo.get('id') or claims.get('sub') or '')
+            uname = str(uinfo.get('username') or claims.get('username') or body.username_or_email)
+            dname = str(uinfo.get('display_name') or claims.get('display_name') or '')
+            if uid_val and not uid_val.startswith('guest_'):
+                from vocab import record_study_user
+                with db() as c:
+                    record_study_user(c, uid_val, uname, dname, 'student')
+        except Exception:
+            pass
+        return data
     if r.status_code in REGISTER_ERRORS:
         raise HTTPException(r.status_code, REGISTER_ERRORS[r.status_code])
     raise HTTPException(503, '註冊服務暫時無法使用')
@@ -369,6 +402,9 @@ async def headers(request, call_next):
     if request.scope['path'] == '/study/mcp':
         request.scope['path'] = '/study/mcp/'
         request.scope['raw_path'] = b'/study/mcp/'
+    elif request.scope['path'] == '/mcp':
+        request.scope['path'] = '/mcp/'
+        request.scope['raw_path'] = b'/mcp/'
     response = await call_next(request)
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['Referrer-Policy'] = 'same-origin'
@@ -742,8 +778,9 @@ def records(c, uid):
 
 
 def metrics(rows):
+    active_rows = [r for r in rows if not r.get('skipped_broken')]
     first, latest = {}, {}
-    for r in rows:
+    for r in active_rows:
         first.setdefault(r['source_id'],r)
         latest[r['source_id']]=r
     groups={}
@@ -754,7 +791,7 @@ def metrics(rows):
             g['total']+=1; g['correct']+=r['result']=='correct'
         else:
             g['self'][r['result']]+=1
-        g['uncertain']+=r['confidence'] in ('unsure','guess')
+        g['uncertain']+=bool(r.get('uncertain')) or r['confidence'] in ('unsure','guess')
     for g in groups.values():
         g['rate']=round(g['correct']/g['total']*100) if g['total'] else None
         g['state']='insufficient' if g['total']<5 else ('weak' if g['correct']/g['total']<.7 else 'steady')
@@ -790,7 +827,7 @@ def new_session(body: NewSession, uid=Depends(user)):
             )
             sid = str(uuid.uuid4())
             c.execute(
-                'INSERT INTO sessions VALUES(?,?,?,?,?)',
+                'INSERT INTO sessions(id,user_id,questions,created,filters) VALUES(?,?,?,?,?)',
                 (sid, uid, json.dumps([q['id'] for q in qs]), time.time(), json.dumps(filters_data, ensure_ascii=False)),
             )
             return {'id': sid, 'count': len(qs), 'paper_title': paper_row['title']}
@@ -801,28 +838,29 @@ def new_session(body: NewSession, uid=Depends(user)):
 
         first, latest, groups = metrics(records(c, uid))
         weak = {(g['subject'], g['concept']) for g in groups if g['state'] == 'weak'}
-        qs = _query_catalog_rows(
+        flagged_ids = {r[0] for r in c.execute("SELECT question_id FROM question_audits WHERE audit_status='flagged'").fetchall()}
+        qs = [q for q in _query_catalog_rows(
             c, uid,
             track=body.track, subject=body.subject, sub_subject=body.sub_subject,
             concept=body.concept, unit_id=body.unit_id, tag_id=body.tag_id,
             interaction_kind=body.interaction_kind, difficulty=body.difficulty,
             year=body.year, exam=body.exam, semester=body.semester,
-        )
+        ) if q['id'] not in flagged_ids]
         def rank(q):
             r = latest.get(q['source_id'])
             if not r:
                 return (0, 0, q['source_id'])
-            return (1 if r['result'] in ('wrong', 'partial') else 2 if r['confidence'] in ('guess', 'unsure') else 3, r['created'], q['source_id'])
+            return (1 if r['result'] in ('wrong', 'partial') else 2 if (r.get('uncertain') or r['confidence'] in ('guess', 'unsure')) else 3, r['created'], q['source_id'])
         if body.mode == 'review':
-            qs = [q for q in qs if (r := latest.get(q['source_id'])) and (r['result'] in ('wrong', 'partial') or r['confidence'] in ('guess', 'unsure'))]
+            qs = [q for q in qs if (r := latest.get(q['source_id'])) and (r['result'] in ('wrong', 'partial') or r.get('uncertain') or r['confidence'] in ('guess', 'unsure'))]
         if body.mode == 'recommended':
-            qs = [q for q in qs if ((q['subject'], q['concept']) in weak and q['source_id'] not in latest) or ((r := latest.get(q['source_id'])) and (r['result'] in ('wrong', 'partial') or r['confidence'] in ('guess', 'unsure')))]
+            qs = [q for q in qs if ((q['subject'], q['concept']) in weak and q['source_id'] not in latest) or ((r := latest.get(q['source_id'])) and (r['result'] in ('wrong', 'partial') or r.get('uncertain') or r['confidence'] in ('guess', 'unsure')))]
         qs = sorted(qs, key=rank)[:body.count]
         if not qs:
             raise HTTPException(422, '目前沒有符合條件的可練習題目，請調整篩選或先開始一般練習')
         sid = str(uuid.uuid4())
         c.execute(
-            'INSERT INTO sessions VALUES(?,?,?,?,?)',
+            'INSERT INTO sessions(id,user_id,questions,created,filters) VALUES(?,?,?,?,?)',
             (sid, uid, json.dumps([q['id'] for q in qs]), time.time(), json.dumps(filters_data, ensure_ascii=False)),
         )
     return {'id': sid, 'count': len(qs)}
@@ -840,8 +878,76 @@ def sessions(uid=Depends(user)):
     return result
 
 
+@app.get('/study/api/ai-quizzes')
+def ai_quizzes(uid=Depends(user)):
+    with db() as c:
+        rows = c.execute(
+            "SELECT * FROM sessions WHERE user_id=? AND source='ai' ORDER BY scheduled_date DESC, created DESC",
+            (uid,),
+        ).fetchall()
+        out = []
+        for r in rows:
+            qids = json.loads(r['questions'] or '[]')
+            filt = json.loads(r['filters'] or '{}')
+            completed = bool(c.execute('SELECT 1 FROM session_submissions WHERE session_id=?', (r['id'],)).fetchone())
+            atts = c.execute('SELECT result, confidence, skipped_broken, uncertain FROM attempts WHERE session_id=?', (r['id'],)).fetchall()
+            answered = len(atts)
+            skipped_broken = sum(1 for a in atts if a['skipped_broken'])
+            correct = sum(1 for a in atts if not a['skipped_broken'] and a['result'] == 'correct')
+            uncertain = sum(1 for a in atts if not a['skipped_broken'] and (a['uncertain'] or a['confidence'] in ('unsure', 'guess')))
+            if qids and answered >= len(qids):
+                completed = True
+            out.append({
+                'id': r['id'],
+                'quiz_type': 'question',
+                'title': r['title'],
+                'note': r['note'],
+                'scheduled_date': r['scheduled_date'],
+                'slot': r['slot'],
+                'time_limit_sec': r['time_limit_sec'],
+                'mode': filt.get('mode', 'practice'),
+                'total_questions': len(qids),
+                'answered_count': answered,
+                'skipped_broken_count': skipped_broken,
+                'correct_count': correct,
+                'uncertain_count': uncertain,
+                'completed': completed,
+                'reviewed': bool(r['reviewed']),
+                'review_note': r['review_note'],
+                'created': r['created'],
+            })
+        vrows = c.execute(
+            "SELECT * FROM vocab_sessions WHERE user_id=? AND source IN ('ai','admin') ORDER BY scheduled_date DESC, created_at DESC",
+            (uid,),
+        ).fetchall()
+        for r in vrows:
+            out.append({
+                'id': r['id'],
+                'quiz_type': 'vocab',
+                'title': r['title'],
+                'note': r['note'],
+                'scheduled_date': r['scheduled_date'],
+                'slot': 'extra',
+                'time_limit_sec': 0,
+                'mode': r['question_mode'],
+                'total_questions': int(r['total_questions'] or 0),
+                'answered_count': int(r['answered_count'] or 0),
+                'skipped_broken_count': 0,
+                'correct_count': int(r['correct_count'] or 0),
+                'uncertain_count': 0,
+                'completed': bool(r['completed']),
+                'reviewed': bool(r['reviewed']),
+                'review_note': r['review_note'],
+                'created': r['created_at'],
+            })
+        out.sort(key=lambda x: (x['scheduled_date'] or '', x['created'] or 0), reverse=True)
+        return out
+
+
 def attempt_output(c,r):
     d=dict(r); d['answer']=json.loads(d['answer']); q=question(c,d['question_id'])
+    d['skipped_broken']=bool(d.get('skipped_broken'))
+    d['uncertain']=bool(d.get('uncertain'))
     d['question']=public(q); d['reference']=q['answer']; d['reference_images']=q.get('answer_images',[])
     d['explanation']=q.get('explanation', '')
     d['difficulty']=q.get('difficulty', '')
@@ -854,7 +960,16 @@ def get_session(sid:str, uid=Depends(user)):
     with db() as c:
         s=session(c,sid,uid)
         position=c.execute('SELECT question_id FROM session_positions WHERE session_id=?',(sid,)).fetchone()
-        return {'id':sid,'completed':bool(c.execute('SELECT 1 FROM session_submissions WHERE session_id=?',(sid,)).fetchone()),'cursor':position['question_id'] if position else None,'filters':json.loads(s['filters']), 'questions':[public(question(c,qid)) for qid in json.loads(s['questions'])],
+        return {'id':sid,'completed':bool(c.execute('SELECT 1 FROM session_submissions WHERE session_id=?',(sid,)).fetchone()),'cursor':position['question_id'] if position else None,
+                'source':s['source'] if 'source' in s.keys() else 'user',
+                'title':s['title'] if 'title' in s.keys() else '',
+                'note':s['note'] if 'note' in s.keys() else '',
+                'scheduled_date':s['scheduled_date'] if 'scheduled_date' in s.keys() else '',
+                'slot':s['slot'] if 'slot' in s.keys() else '',
+                'time_limit_sec':s['time_limit_sec'] if 'time_limit_sec' in s.keys() else 0,
+                'reviewed':bool(s['reviewed']) if 'reviewed' in s.keys() else False,
+                'review_note':s['review_note'] if 'review_note' in s.keys() else '',
+                'filters':json.loads(s['filters']), 'questions':[public(question(c,qid)) for qid in json.loads(s['questions'])],
                 'drafts':{r['question_id']:{**json.loads(r['content']),'revision':r['revision']} for r in c.execute('SELECT * FROM drafts WHERE session_id=?',(sid,))},
                 'attempts':[attempt_output(c,r) for r in c.execute('SELECT * FROM attempts WHERE session_id=? ORDER BY created',(sid,))]}
 
@@ -876,6 +991,9 @@ class Work(BaseModel):
     note: str = Field(default='',max_length=5000)
     confidence: Literal['','sure','unsure','guess'] = ''
     elapsed: int = Field(default=0,ge=0,le=86400)
+    uncertain: bool = False
+    skipped_broken: bool = False
+    broken_reason: str = Field(default='',max_length=300)
 
 
 class Draft(Work):
@@ -967,10 +1085,21 @@ def submit_session(sid:str,body:BatchSubmission,uid=Depends(user)):
                 raise HTTPException(422,'請至少完成一題再交卷')
             for qid,work in body.answers.items():
                 q=belongs(c,sid,qid,uid)
-                method,result=grade_work(q,work)
+                now = time.time()
+                if work.skipped_broken:
+                    validate_work(work)
+                    method, result, reason, skip_flag = 'self', 'pending', 'other', 1
+                    c.execute(
+                        'INSERT INTO question_audits(question_id, audit_status, reason, updated_at) VALUES(?,?,?,?) '
+                        'ON CONFLICT(question_id) DO UPDATE SET audit_status=excluded.audit_status, reason=excluded.reason, updated_at=excluded.updated_at',
+                        (qid, 'flagged', (work.broken_reason or '學生作答回報題目有誤・略過').strip()[:300], now),
+                    )
+                else:
+                    method,result=grade_work(q,work)
+                    reason, skip_flag = '', 0
                 aid=str(uuid.uuid4())
-                c.execute('INSERT INTO attempts(id,user_id,session_id,question_id,submission_id,answer,note,confidence,elapsed,method,result,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-                    (aid,uid,sid,qid,aid,json.dumps(work.answer,ensure_ascii=False),work.note,work.confidence,work.elapsed,method,result,time.time()))
+                c.execute('INSERT INTO attempts(id,user_id,session_id,question_id,submission_id,answer,note,confidence,elapsed,method,result,reason,skipped_broken,uncertain,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (aid,uid,sid,qid,aid,json.dumps(work.answer,ensure_ascii=False),work.note,work.confidence,work.elapsed,method,result,reason,skip_flag,1 if work.uncertain else 0,now))
             c.execute('INSERT INTO session_submissions VALUES(?,?,?,?,?)',(sid,uid,body.submission_id,canonical,time.time()))
             c.execute('DELETE FROM drafts WHERE session_id=?',(sid,))
         attempts=[attempt_output(c,r) for r in c.execute('SELECT * FROM attempts WHERE session_id=? ORDER BY created',(sid,))]
@@ -990,12 +1119,23 @@ def submit(sid:str,qid:str,body:Submission,uid=Depends(user)):
         if c.execute('SELECT 1 FROM attempts WHERE session_id=? AND question_id=?',(sid,qid)).fetchone():
             raise HTTPException(409,'此題已提交，請重新載入查看結果')
         ensure_session_open(c,sid)
-        if json.loads(session(c,sid,uid)['filters']).get('motorcycle_stage'):
+        if json.loads(session(c,sid,uid)['filters']).get('motorcycle_stage') and not body.skipped_broken:
             raise HTTPException(409,'機車筆試請整份交卷後再檢討')
-        method,result=grade_work(q,body)
+        now = time.time()
+        if body.skipped_broken:
+            validate_work(body)
+            method, result, reason, skip_flag = 'self', 'pending', 'other', 1
+            c.execute(
+                'INSERT INTO question_audits(question_id, audit_status, reason, updated_at) VALUES(?,?,?,?) '
+                'ON CONFLICT(question_id) DO UPDATE SET audit_status=excluded.audit_status, reason=excluded.reason, updated_at=excluded.updated_at',
+                (qid, 'flagged', (body.broken_reason or '學生作答回報題目有誤・略過').strip()[:300], now),
+            )
+        else:
+            method,result=grade_work(q,body)
+            reason, skip_flag = '', 0
         aid=str(uuid.uuid4())
-        c.execute('INSERT INTO attempts(id,user_id,session_id,question_id,submission_id,answer,note,confidence,elapsed,method,result,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-                  (aid,uid,sid,qid,body.submission_id,json.dumps(body.answer,ensure_ascii=False),body.note,body.confidence,body.elapsed,method,result,time.time()))
+        c.execute('INSERT INTO attempts(id,user_id,session_id,question_id,submission_id,answer,note,confidence,elapsed,method,result,reason,skipped_broken,uncertain,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                  (aid,uid,sid,qid,body.submission_id,json.dumps(body.answer,ensure_ascii=False),body.note,body.confidence,body.elapsed,method,result,reason,skip_flag,1 if body.uncertain else 0,now))
         c.execute('DELETE FROM drafts WHERE session_id=? AND question_id=?',(sid,qid))
         return attempt_output(c,c.execute('SELECT * FROM attempts WHERE id=?',(aid,)).fetchone())
 
@@ -1025,11 +1165,12 @@ def history(uid=Depends(user)):
 def analytics(uid=Depends(user)):
     with db() as c:
         rows=records(c,uid); first,latest,groups=metrics(rows)
+    active_rows=[r for r in rows if not r.get('skipped_broken')]
     auto=[r for r in first.values() if r['method']=='auto']
-    reasons={k:sum(r['reason']==k for r in rows) for k in ['concept','calculation','reading','start','other']}
-    return {'unique':len(first),'attempts':len(rows),'correct':sum(r['result']=='correct' for r in auto),'auto_total':len(auto),
-            'review':sum(r['result'] in ('wrong','partial') or r['confidence'] in ('unsure','guess') for r in latest.values()),
-            'pending':sum(r['result']=='pending' for r in rows),'groups':groups,'reasons':reasons,
+    reasons={k:sum(r['reason']==k for r in active_rows) for k in ['concept','calculation','reading','start','other']}
+    return {'unique':len(first),'attempts':len(active_rows),'correct':sum(r['result']=='correct' for r in auto),'auto_total':len(auto),
+            'review':sum(r['result'] in ('wrong','partial') or bool(r.get('uncertain')) or r['confidence'] in ('unsure','guess') for r in latest.values()),
+            'pending':sum(r['result']=='pending' for r in active_rows),'groups':groups,'reasons':reasons,
             'improved':sum(first[k]['result'] in ('wrong','partial') and r['result']=='correct' for k,r in latest.items())}
 
 
@@ -1113,10 +1254,10 @@ from apcs import install as install_apcs
 install_apcs(app, db, user, ROOT)
 from motorcycle import install as install_motorcycle
 install_motorcycle(app, db, user, unpack, question, session)
-from notes import install as install_notes
-notes_access = install_notes(app, user, ROOT)
+from vocab import install as install_vocab
+install_vocab(app, db, user)
 from study_mcp import install as install_mcp
-study_mcp = install_mcp(app, db, user, ROOT, unpack, question, library_access, notes_access, analytics)
+study_mcp = install_mcp(app, db, user, ROOT, unpack, question, library_access, analytics)
 
 
 @app.api_route('/study/api/app-download', methods=['GET', 'HEAD'])
@@ -1152,4 +1293,10 @@ def frontend(path:str):
 
 
 init_db()
-import_catalog()
+if os.environ.get('STUDY_AUTO_IMPORT_CATALOG') == '1':
+    import_catalog()
+else:
+    with db() as _startup_c:
+        _has_questions = _startup_c.execute('SELECT 1 FROM question_catalog LIMIT 1').fetchone() is not None
+    if not _has_questions:
+        import_catalog()

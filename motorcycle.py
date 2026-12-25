@@ -152,5 +152,5 @@ def install(app, db, user, unpack, question, session):
             # Mix targeted and general questions; preserve their classification in filters.
             chosen.sort(key=lambda q: hashlib.sha256((seed+'order'+q['id']).encode()).hexdigest())
             sid = str(uuid.uuid4())
-            c.execute('INSERT INTO sessions VALUES(?,?,?,?,?)', (sid, uid, json.dumps([q['id'] for q in chosen]), time.time(), json.dumps(filters)))
+            c.execute('INSERT INTO sessions(id,user_id,questions,created,filters) VALUES(?,?,?,?,?)', (sid, uid, json.dumps([q['id'] for q in chosen]), time.time(), json.dumps(filters)))
             return {'id': sid, 'count': count}

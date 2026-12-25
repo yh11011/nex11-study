@@ -468,7 +468,7 @@ def parse_apcs_concept_pdf(pdf_path: Path, exam_name: str, lang: str) -> list[di
             if 'C題本' in pdf_path.name and qnum == 22 and pno == pi:
                 y_min = 262.0
 
-            left_blocks_lines: list[tuple[int, float, float, str]] = []
+            left_blocks_lines: list[tuple[int, float, float, str, str]] = []
             for bi, block in enumerate(doc[pno].get_text('dict').get('blocks', [])):
                 if block.get('type') != 0:
                     continue
@@ -482,7 +482,7 @@ def parse_apcs_concept_pdf(pdf_path: Path, exam_name: str, lang: str) -> list[di
                     if not raw_txt.strip():
                         continue
                     s_clean = raw_txt.strip()
-                    is_margin = (ly0 < 70.0 or ly0 > doc[pno].rect.height - 65.0)
+                    is_margin = (ly0 < 70.0 or ly0 > doc[pno].rect.height - 85.0)
                     if is_margin and re.fullmatch(r'(?:\d{1,2}|大學程式設計先修檢測.*|程式設計觀念題|\d+\s*年\s*\d+\s*月\s*\d+\s*日)', s_clean):
                         continue
                     if re.fullmatch(r'(?:大學程式設計先修檢測.*|程式設計觀念題|\d+\s*年\s*\d+\s*月\s*\d+\s*日)', s_clean):
@@ -494,7 +494,15 @@ def parse_apcs_concept_pdf(pdf_path: Path, exam_name: str, lang: str) -> list[di
 
                 min_bx = min(it[1] for it in b_lines)
                 has_opt_marker = any(re.match(r'^\s*[（(][A-D][）)]', it[2]) for it in b_lines)
-                is_right_code_block = (min_bx >= 228.0) and not (has_opt_marker and min_bx < 310.0)
+                block_is_mono = all(
+                    any(k in it[3].lower() for k in ('consolas', 'courier', 'mono', 'lucida'))
+                    or it[2].strip().startswith(('//', '#', '…', '...', '{', '}'))
+                    for it in b_lines
+                )
+                is_right_code_block = (
+                    (min_bx >= 228.0 and not (has_opt_marker and min_bx < 310.0))
+                    or (min_bx >= 165.0 and not has_opt_marker and block_is_mono)
+                )
                 if is_right_code_block:
                     for ly, lx, rtxt, _ in b_lines:
                         right_code_raw.append((pno, ly, lx, rtxt))
@@ -502,37 +510,39 @@ def parse_apcs_concept_pdf(pdf_path: Path, exam_name: str, lang: str) -> list[di
                     # Group horizontal cells within the same block (e.g. multi-column table rows)
                     b_lines.sort(key=lambda it: (it[0], it[1]))
                     row_y: float | None = None
-                    row_cells: list[tuple[float, str]] = []
-                    for ly, lx, rtxt, _ in b_lines:
+                    row_cells: list[tuple[float, str, str]] = []
+                    for ly, lx, rtxt, df in b_lines:
                         if row_y is not None and abs(ly - row_y) <= 2.8:
-                            row_cells.append((lx, rtxt.strip()))
+                            row_cells.append((lx, rtxt.strip(), df))
                         else:
                             if row_cells:
                                 row_cells.sort(key=lambda c: c[0])
                                 joined = ' | '.join(c[1] for c in row_cells) if len(row_cells) >= 3 else row_cells[0][1]
                                 if len(row_cells) == 2:
                                     joined = f'{row_cells[0][1]} {row_cells[1][1]}'
-                                left_blocks_lines.append((bi, row_y or ly, row_cells[0][0], joined))
+                                left_blocks_lines.append((bi, row_y or ly, row_cells[0][0], joined, row_cells[0][2]))
                             row_y = ly
-                            row_cells = [(lx, rtxt.rstrip())]
+                            row_cells = [(lx, rtxt.rstrip(), df)]
                     if row_cells:
                         row_cells.sort(key=lambda c: c[0])
                         joined = ' | '.join(c[1].strip() for c in row_cells) if len(row_cells) >= 3 else row_cells[0][1]
                         if len(row_cells) == 2:
                             joined = f'{row_cells[0][1].strip()} {row_cells[1][1].strip()}'
-                        left_blocks_lines.append((bi, row_y or 0.0, row_cells[0][0], joined))
+                        left_blocks_lines.append((bi, row_y or 0.0, row_cells[0][0], joined, row_cells[0][2]))
 
             # Sort left blocks primarily by vertical start of each block, keeping side-by-side blocks intact
             block_min_y: dict[int, tuple[float, float]] = {}
-            for bi, ly, lx, _ in left_blocks_lines:
+            for bi, ly, lx, _, _ in left_blocks_lines:
                 if bi not in block_min_y:
                     block_min_y[bi] = (ly, lx)
             left_blocks_lines.sort(key=lambda it: (round(block_min_y[it[0]][0] / 18.0), block_min_y[it[0]][1], it[0], it[1]))
 
-            # Format consecutive 3+ cell pipe rows as proper GFM Markdown table
+            # Format consecutive 3+ cell pipe rows as proper GFM Markdown table,
+            # and wrap consecutive monospace code blocks in the left column (e.g. f1 alongside f2)
             idx_l = 0
             while idx_l < len(left_blocks_lines):
                 line_s = left_blocks_lines[idx_l][3]
+                line_font = left_blocks_lines[idx_l][4]
                 if line_s.count(' | ') >= 2:
                     tbl_rows = []
                     while idx_l < len(left_blocks_lines) and left_blocks_lines[idx_l][3].count(' | ') >= 2:
@@ -548,6 +558,43 @@ def parse_apcs_concept_pdf(pdf_path: Path, exam_name: str, lang: str) -> list[di
                             left_lines.append(f'| {tr} |')
                         left_lines.append('')
                         continue
+                is_left_mono_code = (
+                    any(k in line_font.lower() for k in ('consolas', 'courier', 'mono', 'lucida'))
+                    and not re.match(r'^\s*[（(][A-D][）)]', line_s)
+                    and not re.match(r'^\s*\d{1,2}\.', line_s)
+                )
+                if is_left_mono_code:
+                    mono_group: list[tuple[float, str]] = []
+                    while idx_l < len(left_blocks_lines):
+                        _, _, lx_m, ls_m, lf_m = left_blocks_lines[idx_l]
+                        if (
+                            any(k in lf_m.lower() for k in ('consolas', 'courier', 'mono', 'lucida'))
+                            and not re.match(r'^\s*[（(][A-D][）)]', ls_m)
+                            and not re.match(r'^\s*\d{1,2}\.', ls_m)
+                        ):
+                            mono_group.append((lx_m, ls_m.rstrip()))
+                            idx_l += 1
+                        else:
+                            break
+                    if len(mono_group) >= 3:
+                        base_lx = min(x for x, t in mono_group if t.strip())
+                        code_ls = []
+                        for x, t in mono_group:
+                            lead = len(t) - len(t.lstrip(' '))
+                            x_ind = max(0, round((x - base_lx) / 16.0)) * 4
+                            tot = lead + x_ind
+                            if fence_lang == 'python' and tot > 0:
+                                tot = max(4, round(tot / 4.0) * 4)
+                            code_ls.append((' ' * tot) + t.lstrip(' '))
+                        left_lines.append('')
+                        left_lines.append(f'```{fence_lang}')
+                        left_lines.extend(code_ls)
+                        left_lines.append('```')
+                        left_lines.append('')
+                        continue
+                    for _, ls_m in mono_group:
+                        left_lines.append(ls_m.strip())
+                    continue
                 left_lines.append(line_s.strip())
                 idx_l += 1
 
@@ -588,21 +635,47 @@ def parse_apcs_concept_pdf(pdf_path: Path, exam_name: str, lang: str) -> list[di
                     total_spaces = max(4, round(total_spaces / 4.0) * 4)
                 formatted_code_lines.append((' ' * total_spaces) + txt.lstrip(' '))
             code_str = '\n'.join(formatted_code_lines).strip('\n')
+            if fence_lang == 'python' and code_str.strip():
+                fixed_py: list[str] = []
+                for ln in code_str.splitlines():
+                    if fixed_py and fixed_py[-1].rstrip().endswith(':'):
+                        prev_ind = len(fixed_py[-1]) - len(fixed_py[-1].lstrip(' '))
+                        cur_ind = len(ln) - len(ln.lstrip(' '))
+                        if ln.strip() and cur_ind <= prev_ind and not ln.lstrip().startswith(('def ', 'class ')):
+                            ln = (' ' * (prev_ind + 4)) + ln.lstrip(' ')
+                    fixed_py.append(ln)
+                code_str = '\n'.join(fixed_py)
             if code_str.strip():
                 code_block_md = f'```{fence_lang}\n{code_str}\n```'
 
         # Split left_lines into stem + options (A)..(D)
         left_text = '\n'.join(left_lines).strip()
         left_text = re.sub(rf'^\s*{qnum}\s*[.．、]\s*', '', left_text)
-        # Replace "右側..." with natural phrasing since code is rendered cleanly below/inline
-        left_text = re.sub(r'右側(?=[A-Za-z_]|函式|程式|程式碼|switch)', '下方', left_text)
+        # Replace "右側..." / "右列..." with natural phrasing since code is rendered cleanly below/inline
+        left_text = re.sub(r'右側(?=\s*[A-Za-z_]|函|程|主程式|為|是|switch|\n)', '下方', left_text)
+        left_text = re.sub(r'右列(?=的?程式)', '下方', left_text)
 
-        # Special structured ASCII linked-list diagram for 105-03 #6 ("它所代表的串列如下圖")
+        # Special structured table + ASCII linked-list diagram for 105-03 #6 ("它所代表的串列如下圖")
         inline_diag = False
         if '它所代表的串列如下圖' in left_text:
-            left_text = left_text.replace(
-                '它所代表的串列如下圖',
-                "它所代表的串列結構如下：\n```text\nhead (0) ──▶ [0] data='a', next=2 ──▶ [2] data='c', next=1 ──▶ [1] data='b', next=-1 (NULL)\n```",
+            left_text = re.sub(
+                r'1\s*\|\s*2\s*\|\s*3[\s\S]*?它所代表的串列如下圖(?:\s*\n\s*[a-c]){0,3}',
+                (
+                    "\n| 索引 | 1 | 2 | 3 |\n"
+                    "| --- | --- | --- | --- |\n"
+                    "| data | `'a'` | `'b'` | `'c'` |\n"
+                    "| next | 2 | -1 | 1 |\n\n"
+                    "它所代表的串列結構如下：\n"
+                    "```text\n"
+                    "[3] c (next=1) ──▶ [1] a (next=2) ──▶ [2] b (next=-1)\n"
+                    "```"
+                ),
+                left_text,
+            )
+            left_text = re.sub(
+                r'(呼叫完\s*RemoveNextElement\s*後，串列應為)\s*\n\s*c\s*\n\s*b',
+                r"\1\n```text\n[3] c ──▶ [2] b\n```",
+                left_text,
             )
             inline_diag = True
 
@@ -660,6 +733,8 @@ def parse_apcs_concept_pdf(pdf_path: Path, exam_name: str, lang: str) -> list[di
         else:
             full_stem = f'{stem_part}\n\n{code_block_md}'.strip()
 
+        full_stem = _protect_apcs_stem_markdown(full_stem)
+
         results.append({
             'number': qnum,
             'stem': full_stem,
@@ -670,3 +745,46 @@ def parse_apcs_concept_pdf(pdf_path: Path, exam_name: str, lang: str) -> list[di
 
     doc.close()
     return results
+
+
+def _protect_apcs_stem_markdown(stem: str) -> str:
+    """Protect star patterns, <placeholder> tags, and underscored identifiers in prose
+    from being eaten or corrupted by Markdown / skipHtml rendering.
+    """
+    fence_re = re.compile(r'(```[\s\S]*?```)')
+    parts = fence_re.split(stem)
+    out_parts: list[str] = []
+    for idx, part in enumerate(parts):
+        if idx % 2 == 1:
+            out_parts.append(part)
+            continue
+        leading_nl = '\n' if part.startswith('\n') else ''
+        trailing_nl = '\n' if part.endswith('\n') else ''
+        # 1. Wrap consecutive star-pattern lines (2+ lines of only '*' and spaces) in ```text
+        lines = part.splitlines()
+        new_lines: list[str] = []
+        i = 0
+        while i < len(lines):
+            if re.fullmatch(r'\s*\*[\s\*]*', lines[i]):
+                j = i
+                while j < len(lines) and re.fullmatch(r'\s*\*[\s\*]*', lines[j]):
+                    j += 1
+                if j - i >= 2:
+                    new_lines.append('```text')
+                    new_lines.extend(lines[i:j])
+                    new_lines.append('```')
+                    i = j
+                    continue
+            new_lines.append(lines[i])
+            i += 1
+        seg = '\n'.join(new_lines)
+        # 2. Wrap <placeholder> tags (e.g. <condition>) in backticks so skipHtml never drops them
+        seg = re.sub(r'(?<!`)(<[A-Za-z_][A-Za-z0-9_ -]{0,30}>)(?!`)', r'`\1`', seg)
+        # 3. Wrap underscored identifiers (e.g. a_ptr, a_ptrptr, r_value) in backticks
+        seg = re.sub(r'(?<!`)\b([A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+)\b(?!`)', r'`\1`', seg)
+        if leading_nl and not seg.startswith('\n'):
+            seg = leading_nl + seg
+        if trailing_nl and not seg.endswith('\n'):
+            seg = seg + trailing_nl
+        out_parts.append(seg)
+    return ''.join(out_parts)

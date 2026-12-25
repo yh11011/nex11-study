@@ -205,6 +205,35 @@ function renderMathAndInlineSegment(segment: string, keyPrefix: string) {
   });
 }
 
+export function PlainCodeBlock({
+  code,
+  language,
+}: {
+  code: string;
+  language?: string;
+}) {
+  const normalized = (code || '').replace(/\r\n/g, '\n').replace(/\n$/, '');
+  const langLower = (language || '').toLowerCase();
+  const langLabel =
+    langLower === 'c'
+      ? 'C'
+      : langLower === 'cpp' || langLower === 'c++'
+        ? 'C++'
+        : langLower === 'python' || langLower === 'py'
+          ? 'Python'
+          : '程式碼';
+
+  return (
+    <pre
+      className="plain-code-block"
+      role="region"
+      aria-label={`${langLabel} 程式碼`}
+    >
+      <code className="plain-code-content">{normalized}</code>
+    </pre>
+  );
+}
+
 export function MathText({text}: {text: string}) {
   const input = text || '';
   if (!input.includes('```')) {
@@ -224,7 +253,7 @@ export function MathText({text}: {text: string}) {
     }
     const lang = match[1] || 'python';
     const code = match[2];
-    elements.push(<IdeCodeBlock key={`code-${blockIdx}`} language={lang} code={code} />);
+    elements.push(<PlainCodeBlock key={`code-${blockIdx}`} language={lang} code={code} />);
     blockIdx++;
     lastIndex = match.index + match[0].length;
   }

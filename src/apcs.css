@@ -35,6 +35,20 @@
 .apcs-subpill.active span { color: rgba(255, 255, 255, .85); }
 .apcs-subpill.accent { border-style: dashed; margin-left: auto; }
 .apcs-subpill.accent.active { border-style: solid; background: #224c38; }
+.apcs-back-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; border: 1px solid #c5d4c6; background: #fff; color: #244a36; font-size: .86rem; font-weight: 600; cursor: pointer; margin-right: 6px; }
+.apcs-back-btn:hover { background: #edf4ec; border-color: #6b917a; }
+
+.apcs-lang-hub { display: flex; flex-direction: column; gap: 16px; margin: 18px 0 28px; }
+.apcs-lang-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.apcs-lang-card { text-align: left; font: inherit; color: inherit; background: #fff; border: 1.5px solid #d6e0d5; border-radius: 14px; padding: 22px 24px; display: flex; flex-direction: column; gap: 10px; cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .12s; }
+.apcs-lang-card:hover { border-color: #355c45; box-shadow: 0 8px 22px rgba(34, 68, 48, .09); transform: translateY(-1px); }
+.apcs-lang-eyebrow { font-size: .74rem; font-weight: 700; letter-spacing: .12em; color: #4d735f; }
+.apcs-lang-card h3 { margin: 0; font-size: 1.32rem; color: #1c3226; }
+.apcs-lang-card p { margin: 0; color: #566b5e; font-size: .92rem; line-height: 1.55; }
+.apcs-lang-exams { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.apcs-lang-exam-chip { font-size: .76rem; padding: 3px 9px; border-radius: 999px; background: #eff5ee; color: #315340; border: 1px solid #d8e5d6; font-weight: 500; }
+.apcs-lang-footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: auto; padding-top: 14px; border-top: 1px solid #ecf1ea; font-size: .85rem; color: #4f6b5a; }
+.apcs-lang-enter { color: #26503a; font-weight: 700; }
 
 .apcs-advanced-panel { background: #fff; border: 1px solid #d6e0d5; border-radius: 14px; padding: 18px 20px; margin: 12px 0 16px; box-shadow: 0 6px 20px rgba(34, 68, 48, .05); }
 .apcs-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 12px; margin: 0; }
@@ -84,6 +98,8 @@
 .apcs-statement figure { margin: 20px 0; }
 .apcs figcaption { font-size: .8rem; color: #69776b; }
 .apcs pre { background: #f3f5f1; padding: 14px; border-radius: 8px; white-space: pre; overflow: auto; font-size: .85rem; max-height: 420px; }
+.apcs pre.plain-code-block { background: #f8f9f7; color: #111111; border: 1px solid #d5ddd6; padding: 14px 16px; font-size: 15px; line-height: 1.65; max-height: none; }
+.apcs pre.plain-code-block code { color: #111111; background: transparent; padding: 0; }
 .apcs table { border-collapse: collapse; display: block; overflow: auto; }
 .apcs td, .apcs th { border: 1px solid #dce3da; padding: 8px; }
 .apcs-editor-title { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
@@ -129,6 +145,8 @@
   .apcs-subpill.accent { margin-left: 0; }
   .apcs-statement, .apcs-editor { padding: 14px; }
   .apcs-list { grid-template-columns: 1fr; }
+  .apcs-lang-grid { grid-template-columns: 1fr; }
+  .apcs-lang-card { padding: 18px; }
   .apcs-filters { grid-template-columns: 1fr; }
   .apcs-card { padding: 16px; }
 }

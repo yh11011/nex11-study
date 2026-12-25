@@ -5,9 +5,14 @@ async function login(page:any,name='yh-test') {
 }
 test('APCS concepts, Python draft recovery and asynchronous judge',async({page})=>{
   await login(page);await expect(page.getByRole('heading',{name:'程式，一題一題練。'})).toBeVisible();
-  await page.getByRole('tab',{name:/觀念（理論）/}).click();await page.getByRole('heading',{name:'測試觀念題'}).click();
+  await page.getByRole('tab',{name:/觀念（理論）/}).click();
+  await expect(page.getByRole('heading',{name:'選擇觀念（理論）題語言'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'測試觀念題'})).toHaveCount(0);
+  await page.locator('.apcs-lang-card').first().click();
+  await page.getByRole('heading',{name:'測試觀念題'}).click();
   await page.getByLabel('5',{exact:true}).check();await page.getByRole('button',{name:'交卷並檢討'}).click();await expect(page.locator('.apcs-result')).toContainText('通過');
-  await page.getByRole('link',{name:'← APCS 題庫'}).click();
+  await page.getByRole('link',{name:/^← /}).click();
+  await expect(page.getByRole('button',{name:'← 選擇語言'})).toBeVisible();
   await page.getByRole('tab',{name:/^實作/}).click();
   await expect(page.getByRole('group',{name:'實作難度分組'})).toBeVisible();
   await page.getByRole('group',{name:'實作難度分組'}).getByRole('button',{name:/初級/}).click();
@@ -37,7 +42,8 @@ test('Home category picker routes into APCS level grouping and filters cleanly',
   await page.getByRole('group',{name:'實作難度分組'}).getByRole('button',{name:/^高級/}).click();
   await expect(page.getByText('目前篩選條件沒有符合的題目。')).toBeVisible();
   await page.getByRole('button',{name:'清除篩選，查看全部 APCS 題目'}).click();
-  await expect(page.locator('.apcs-card')).toHaveCount(2);
+  await expect(page.locator('.apcs-lang-card')).toHaveCount(1);
+  await expect(page.locator('.apcs-card')).toHaveCount(1);
   await page.screenshot({path:'test-results/apcs-grouped-desktop.png',fullPage:true});
 });
 test('APCS private bank is unavailable to another account',async({page})=>{

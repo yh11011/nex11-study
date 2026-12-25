@@ -9,10 +9,12 @@ import fitz
 from pydantic import BaseModel,Field
 from jose import jwt
 
-class Progress(BaseModel):
+class ProgressValues(BaseModel):
     status: Literal['new','working','done']='working'
     note: str=Field(default='',max_length=20000)
     minutes: int=Field(default=0,ge=0,le=100000)
+class Progress(ProgressValues):
+    base: ProgressValues | None = None
 class Flag(BaseModel):
     flag: str=Field(min_length=1,max_length=2000)
 
@@ -83,10 +85,16 @@ def install(app,db,user,root):
         return {'authenticated':uid is not None,'gsat':bool(uid and any(i['track']=='gsat' and allowed(i,uid) for i in items)), 'ctf':bool(uid and any(i['track']=='ctf' and allowed(i,uid) for i in items))}
     @app.get('/study/api/me')
     def me(uid=Depends(user),authorization:str=Header(default='')):
-        with db() as c:r=c.execute('SELECT role FROM study_roles WHERE user_id=?',(uid,)).fetchone()
         claims=jwt.get_unverified_claims(authorization[7:]) # user dependency already verified this token
-        role=r['role'] if r else claims.get('role', 'guest' if uid.startswith('guest_') else 'student')
-        username=claims.get('username') or claims.get('display_name') or ('訪客' if uid.startswith('guest_') else uid)
+        with db() as c:
+            r=c.execute('SELECT role FROM study_roles WHERE user_id=?',(uid,)).fetchone()
+            role=r['role'] if r else claims.get('role', 'guest' if uid.startswith('guest_') else 'student')
+            username=claims.get('username') or claims.get('display_name') or ('訪客' if uid.startswith('guest_') else uid)
+            try:
+                from vocab import record_study_user
+                record_study_user(c, uid, username, claims.get('display_name') or '', role)
+            except Exception:
+                pass
         return {'id':uid,'role':role,'username':username}
     @app.get('/study/api/library')
     def listing(track:Literal['gsat','ctf','term']='gsat',uid=Depends(user),q:str=Query(default='',max_length=200)):
@@ -160,6 +168,19 @@ def install(app,db,user,root):
     def save(iid:str,body:Progress,uid=Depends(user)):
         get(iid,uid)
         with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            current=c.execute('SELECT status,note,minutes FROM library_progress WHERE user_id=? AND item_id=?',(uid,iid)).fetchone()
+            values=body.model_dump(exclude={'base'})
+            if 'base' in body.model_fields_set:
+                actual=dict(current) if current else None
+                # Flag attempts and solution views can create an empty progress
+                # row without changing the user's editable progress fields.
+                empty={'status':'new','note':'','minutes':0}
+                expected=body.base.model_dump() if body.base else None
+                matches=actual==expected or (expected is None and actual==empty)
+                if not matches:
+                    if actual==values:return {'saved':True}
+                    raise HTTPException(409,'進度已在另一個頁面更新，請比較後選擇要保留的內容。')
             ensure(c,uid,iid)
             c.execute('UPDATE library_progress SET status=?,note=?,minutes=?,updated=? WHERE user_id=? AND item_id=?',(body.status,body.note,body.minutes,time.time(),uid,iid))
         return {'saved':True}
