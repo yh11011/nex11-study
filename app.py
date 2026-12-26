@@ -186,15 +186,24 @@ def unpack(row):
     if not q.get('stem'):
         q['stem'] = q.get('body', '')
     if 'choices' not in q:
-        raw_opts = q.get('options') or []
+        raw_opts = [str(o) for o in (q.get('options') or []) if str(o).strip()]
+        present_keys = [key for key in ('option_a', 'option_b', 'option_c', 'option_d', 'option_e') if q.get(key)]
         if q.get('option_a') and q.get('option_b'):
-            choices = []
-            for idx, key in enumerate(('option_a', 'option_b', 'option_c', 'option_d', 'option_e')):
-                val = q.get(key)
-                if val:
-                    label = raw_opts[idx] if idx < len(raw_opts) else chr(65 + idx)
-                    choices.append({'value': label, 'label': label, 'text': str(val)})
-            q['choices'] = choices
+            if len(raw_opts) == len(present_keys) and len(set(raw_opts)) == len(raw_opts):
+                labels = raw_opts
+            else:
+                corr = [str(x) for x in (q.get('correct') or []) if str(x).strip()]
+                if corr and all(x.isdigit() for x in corr):
+                    use_digits = True
+                elif corr and all(x.isalpha() for x in corr):
+                    use_digits = False
+                else:
+                    use_digits = bool(raw_opts) and all(o.isdigit() for o in raw_opts)
+                labels = [str(idx + 1) if use_digits else chr(65 + idx) for idx in range(len(present_keys))]
+            q['choices'] = [
+                {'value': labels[idx], 'label': labels[idx], 'text': str(q[key])}
+                for idx, key in enumerate(present_keys)
+            ]
         else:
             q['choices'] = [{'value': str(o), 'label': str(o), 'text': str(o)} for o in raw_opts]
     if 'interaction_kind' not in q:
