@@ -221,9 +221,12 @@ def unpack(row):
 
 
 def exam_coordinates(q):
-    if q['subject'] == 'APCS':
+    if q['subject'] == 'APCS' or q.get('exam_track') in ('cap', 'gsat', 'apcs', 'motorcycle'):
         return (0, 0)
-    match = re.search(r'(?<!\d)(?:11\d|12\d)([12])([123])(?=\D)', q.get('source', ''))
+    src = q.get('source', '')
+    if not isinstance(src, str):
+        src = str(src.get('name', '')) if isinstance(src, dict) else ''
+    match = re.search(r'(?<!\d)(?:11\d|12\d)([12])([123])(?=\D)', src)
     return (int(match.group(1)), int(match.group(2))) if match else (0, 0)
 
 
@@ -263,6 +266,8 @@ def is_stable(q: dict) -> bool:
     if is_ch:
         choices = [ch for ch in q.get('choices', []) if str(ch.get('text', '')).strip()]
         if len(choices) < 2:
+            return False
+        if q.get('kind') in ('single', 'multiple') and (q.get('grading') == 'record' or not q.get('correct')):
             return False
     if FIGURE_DEPENDENCY.search(stem) and not q.get('images') and not q.get('inline_diagram'):
         return False
@@ -431,6 +436,7 @@ def health():
 
 TERM_SUBJECTS = ['國語文','英語文','數學 A','數學 B','物理','化學','地科','歷史','地理','公民','APCS']
 GSAT_SUBJECTS = ['國綜','國寫','英文','數學 A','數學 B','社會','自然']
+CAP_SUBJECTS = ['國文','英語','數學','社會','自然']
 
 
 def _visible_clause(alias: str, uid: str) -> tuple[str, list]:
@@ -463,6 +469,7 @@ def _query_catalog_rows(
     if only_ready:
         clauses.append("qc.quality_status='ready'")
         clauses.append("qv.status='ready'")
+        clauses.append("NOT EXISTS (SELECT 1 FROM question_audits qa WHERE qa.question_id = qv.id AND qa.audit_status = 'flagged')")
 
     vis_sql, vis_params = _visible_clause('qc', uid)
     clauses.append(vis_sql)
@@ -548,7 +555,7 @@ def _query_catalog_rows(
 
 @app.get('/study/api/papers')
 def list_papers(
-    track: Literal['term', 'gsat', 'apcs'] = 'term',
+    track: Literal['term', 'gsat', 'apcs', 'cap'] = 'term',
     subject: str = '',
     year: int = 0,
     semester: int = Query(default=0, ge=0, le=2),
@@ -584,37 +591,45 @@ def list_papers(
 
         pids = [r['id'] for r in rows]
         ph = ','.join('?' for _ in pids)
-        kind_rows = c.execute(
-            f"""SELECT paper_id, interaction_kind, count(*) AS cnt
-                FROM question_catalog
-                WHERE paper_id IN ({ph}) AND quality_status='ready'
-                GROUP BY paper_id, interaction_kind""",
+        rdy_rows = c.execute(
+            f"""SELECT qv.*, qc.paper_id AS _paper_id, qc.interaction_kind AS _interaction_kind,
+                       qc.sub_subject AS _sub_subject
+                FROM question_catalog qc
+                JOIN question_versions qv ON qv.id = qc.version_id
+                WHERE qc.paper_id IN ({ph}) AND qc.quality_status='ready' AND qv.status='ready' AND qv.active=1
+                  AND NOT EXISTS (SELECT 1 FROM question_audits qa WHERE qa.question_id = qv.id AND qa.audit_status = 'flagged')""",
             pids,
         ).fetchall()
+        ready_counts_by_paper: dict[str, int] = {}
         kinds_by_paper: dict[str, dict[str, int]] = {}
-        for kr in kind_rows:
-            kinds_by_paper.setdefault(kr['paper_id'], {})[kr['interaction_kind']] = kr['cnt']
-
-        sub_rows = c.execute(
-            f"""SELECT DISTINCT paper_id, sub_subject
-                FROM question_catalog
-                WHERE paper_id IN ({ph}) AND quality_status='ready' AND sub_subject != ''""",
-            pids,
-        ).fetchall()
-        subs_by_paper: dict[str, list[str]] = {}
-        for sr in sub_rows:
-            subs_by_paper.setdefault(sr['paper_id'], []).append(sr['sub_subject'])
+        subs_by_paper: dict[str, set[str]] = {}
+        for rr in rdy_rows:
+            q_obj = unpack(rr)
+            if not is_stable(q_obj):
+                continue
+            pid_val = rr['_paper_id']
+            ready_counts_by_paper[pid_val] = ready_counts_by_paper.get(pid_val, 0) + 1
+            ik = rr['_interaction_kind'] or q_obj.get('interaction_kind', q_obj.get('kind', 'written'))
+            kinds_by_paper.setdefault(pid_val, {})[ik] = kinds_by_paper.setdefault(pid_val, {}).get(ik, 0) + 1
+            if rr['_sub_subject']:
+                subs_by_paper.setdefault(pid_val, set()).add(rr['_sub_subject'])
 
         papers = []
         for r in rows:
+            rc = ready_counts_by_paper.get(r['id'], 0)
+            if rc <= 0:
+                continue
             d = dict(r)
+            d['ready_count'] = rc
             d['kind_counts'] = kinds_by_paper.get(r['id'], {})
-            d['sub_subjects'] = sorted(subs_by_paper.get(r['id'], []))
+            d['sub_subjects'] = sorted(subs_by_paper.get(r['id'], set()))
             papers.append(d)
 
         ordered_subjects = (
             [s for s in GSAT_SUBJECTS if any(p['subject'] == s for p in papers)]
             if track == 'gsat'
+            else [s for s in CAP_SUBJECTS if any(p['subject'] == s for p in papers)]
+            if track == 'cap'
             else [s for s in TERM_SUBJECTS if any(p['subject'] == s for p in papers)]
             if track == 'term'
             else sorted({p['subject'] for p in papers})
@@ -624,44 +639,48 @@ def list_papers(
 
 
 @app.get('/study/api/catalog')
-def catalog(track: Literal['term', 'gsat', 'apcs'] = 'term', uid=Depends(user)):
+def catalog(track: Literal['term', 'gsat', 'apcs', 'cap'] = 'term', uid=Depends(user)):
     with db() as c:
         vis_sql, vis_params = _visible_clause('qc', uid)
         if track == 'term':
             raw_rows = c.execute(
-                f"""SELECT qv.*, qc.quality_status AS _quality_status FROM question_catalog qc
+                f"""SELECT qv.*, qc.quality_status AS _quality_status,
+                           COALESCE(qa.audit_status, '') AS _audit_status,
+                           qc.paper_id AS _paper_id
+                    FROM question_catalog qc
                     JOIN question_versions qv ON qv.id = qc.version_id
+                    LEFT JOIN question_audits qa ON qa.question_id = qv.id
                     WHERE qv.active=1 AND qc.track='term' AND {vis_sql}
                     ORDER BY qc.catalog_seq ASC""",
                 vis_params,
             ).fetchall()
             qs = []
+            paper_ready_sets: dict[str, set[str]] = {}
             for r in raw_rows:
                 item = unpack(r)
                 item['_quality_status'] = r['_quality_status']
+                item['_audit_status'] = r['_audit_status']
+                item['_is_ready'] = (
+                    item['status'] == 'ready'
+                    and r['_quality_status'] == 'ready'
+                    and r['_audit_status'] != 'flagged'
+                    and is_stable(item)
+                )
+                if item['_is_ready'] and r['_paper_id'] and r['_paper_id'] != 'term-apcs-authored':
+                    paper_ready_sets.setdefault(item['subject'], set()).add(r['_paper_id'])
                 qs.append(item)
             units, classified = unit_catalog(
-                c, [q for q in qs if q['status'] == 'ready' and q['_quality_status'] == 'ready' and is_stable(q)]
+                c, [q for q in qs if q['_is_ready']]
             )
-            paper_counts = {
-                r['subject']: r['cnt']
-                for r in c.execute(
-                    f"""SELECT subject, count(*) AS cnt FROM exam_papers
-                        WHERE track='term' AND id != 'term-apcs-authored' AND ready_count > 0
-                          AND (visibility='public' OR owner_user_id=?)
-                        GROUP BY subject""",
-                    [str(uid)],
-                ).fetchall()
-            }
             subjects = []
             for name in TERM_SUBJECTS:
                 group = [q for q in qs if q['subject'] == name]
-                ready_qs = [q for q in group if q['status'] == 'ready' and q['_quality_status'] == 'ready' and is_stable(q)]
+                ready_qs = [q for q in group if q['_is_ready']]
                 subjects.append({
                     'name': name,
                     'ready': len(ready_qs),
                     'pending': len(group) - len(ready_qs),
-                    'paper_count': paper_counts.get(name, 0),
+                    'paper_count': len(paper_ready_sets.get(name, set())),
                     'concepts': sorted(set(q['concept'] for q in ready_qs)),
                     'units': [u for u in units if u['subject'] == name],
                     'unclassified': sum(q['source_id'] not in classified for q in ready_qs),
@@ -672,12 +691,16 @@ def catalog(track: Literal['term', 'gsat', 'apcs'] = 'term', uid=Depends(user)):
                 })
             return {'track': 'term', 'subjects': subjects, 'years': [112, 113, 114]}
 
-        # GSAT or APCS catalog via indexed question_catalog + taxonomy_tags
+        # GSAT, CAP or APCS catalog via indexed question_catalog + taxonomy_tags
         cat_rows = c.execute(
             f"""SELECT qc.subject, qc.sub_subject, qc.year, qc.concept, qc.interaction_kind,
-                       qc.quality_status, qc.source_id, qc.paper_id
+                       qc.quality_status, qc.source_id, qc.paper_id,
+                       COALESCE(qa.audit_status, '') AS audit_status,
+                       qv.status AS version_status
                 FROM question_catalog qc
-                WHERE qc.track=? AND {vis_sql}""",
+                JOIN question_versions qv ON qv.id = qc.version_id
+                LEFT JOIN question_audits qa ON qa.question_id = qc.version_id
+                WHERE qc.track=? AND qv.active=1 AND {vis_sql}""",
             [track, *vis_params],
         ).fetchall()
         tag_rows = c.execute(
@@ -685,30 +708,32 @@ def catalog(track: Literal['term', 'gsat', 'apcs'] = 'term', uid=Depends(user)):
                 FROM taxonomy_tags tt
                 JOIN question_tag_links qtl ON qtl.tag_id = tt.id
                 JOIN question_catalog qc ON qc.source_id = qtl.source_id
-                WHERE qc.track=? AND qc.quality_status='ready' AND {vis_sql}
+                JOIN question_versions qv ON qv.id = qc.version_id
+                LEFT JOIN question_audits qa ON qa.question_id = qc.version_id
+                WHERE qc.track=? AND qc.quality_status='ready' AND qv.status='ready' AND qv.active=1
+                  AND COALESCE(qa.audit_status, '') != 'flagged' AND {vis_sql}
                 GROUP BY tt.id
                 ORDER BY ready DESC, tt.name ASC""",
             [track, *vis_params],
         ).fetchall()
-        paper_counts = {
-            r['subject']: r['cnt']
-            for r in c.execute(
-                """SELECT subject, count(*) AS cnt FROM exam_papers
-                   WHERE track=? AND ready_count > 0 AND (visibility='public' OR owner_user_id=?)
-                   GROUP BY subject""",
-                [track, str(uid)],
-            ).fetchall()
-        }
-        subj_order = GSAT_SUBJECTS if track == 'gsat' else sorted({r['subject'] for r in cat_rows})
+        paper_ready_by_subj: dict[str, set[str]] = {}
+        for r in cat_rows:
+            if r['quality_status'] == 'ready' and r['version_status'] == 'ready' and r['audit_status'] != 'flagged' and r['paper_id']:
+                paper_ready_by_subj.setdefault(r['subject'], set()).add(r['paper_id'])
+        subj_order = (
+            GSAT_SUBJECTS if track == 'gsat'
+            else CAP_SUBJECTS if track == 'cap'
+            else sorted({r['subject'] for r in cat_rows})
+        )
         subjects = []
         for name in subj_order:
             grp = [r for r in cat_rows if r['subject'] == name]
-            rdy = [r for r in grp if r['quality_status'] == 'ready']
+            rdy = [r for r in grp if r['quality_status'] == 'ready' and r['version_status'] == 'ready' and r['audit_status'] != 'flagged']
             subjects.append({
                 'name': name,
                 'ready': len(rdy),
                 'pending': len(grp) - len(rdy),
-                'paper_count': paper_counts.get(name, 0),
+                'paper_count': len(paper_ready_by_subj.get(name, set())),
                 'concepts': sorted(set(r['concept'] for r in rdy if r['concept'])),
                 'sub_subjects': sorted(set(r['sub_subject'] for r in rdy if r['sub_subject'])),
                 'tags': [
@@ -722,14 +747,14 @@ def catalog(track: Literal['term', 'gsat', 'apcs'] = 'term', uid=Depends(user)):
                 'years': sorted(set(r['year'] for r in rdy if r['year'])),
                 'interaction_kinds': sorted(set(r['interaction_kind'] for r in rdy if r['interaction_kind'])),
             })
-        all_years = sorted({r['year'] for r in cat_rows if r['quality_status'] == 'ready' and r['year']})
+        all_years = sorted({r['year'] for r in cat_rows if r['quality_status'] == 'ready' and r['version_status'] == 'ready' and r['audit_status'] != 'flagged' and r['year']})
         return {'track': track, 'subjects': subjects, 'years': all_years}
 
 
 @app.get('/study/api/questions')
 def questions(
     response: Response,
-    track: Literal['term', 'gsat', 'apcs', 'all'] = 'term',
+    track: Literal['term', 'gsat', 'apcs', 'cap', 'all'] = 'term',
     paper_id: str = '',
     subject: str = '',
     sub_subject: str = '',
@@ -766,7 +791,7 @@ def selected_unit_sources(c, unit_id, subject):
 
 
 class NewSession(BaseModel):
-    track: Literal['term', 'gsat', 'apcs'] = 'term'
+    track: Literal['term', 'gsat', 'apcs', 'cap'] = 'term'
     subject: str = Field(default='數學 A', max_length=50)
     sub_subject: str = Field(default='', max_length=50)
     concept: str = Field(default='', max_length=200)
@@ -841,7 +866,12 @@ def new_session(body: NewSession, uid=Depends(user)):
             )
             return {'id': sid, 'count': len(qs), 'paper_title': paper_row['title']}
 
-        valid_subjects = set(TERM_SUBJECTS) if body.track == 'term' else (set(GSAT_SUBJECTS) if body.track == 'gsat' else {'APCS'})
+        valid_subjects = (
+            set(TERM_SUBJECTS) if body.track == 'term'
+            else set(GSAT_SUBJECTS) if body.track == 'gsat'
+            else set(CAP_SUBJECTS) if body.track == 'cap'
+            else {'APCS'}
+        )
         if body.subject not in valid_subjects:
             raise HTTPException(422, f'不支援的科目：{body.subject}')
 

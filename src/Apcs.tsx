@@ -761,6 +761,31 @@ function Workspace({pid,api,uid,token}:{pid:string;api:Api;uid:string;token:stri
     apiRef.current('/apcs/submissions/'+current.id).then(r=>{if(cancelled)return;setCurrent(r);if(r.state==='done'){setHistory(h=>[r,...h.filter(x=>x.id!==r.id)]);clearInterval(timer)}}).catch(e=>{if(!cancelled)setError(e.message)});
   },1000);return()=>{cancelled=true;clearInterval(timer)}},[current?.id,current?.state]);
   const change=(text:string)=>{setCode(text);codeRef.current=text;dirty.current=true;remember(text);setSaveStatus('本機已保存，等待同步')};
+  const uploadInputRef = useRef<HTMLInputElement>(null);
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 65536) {
+      setError('檔案過大：上傳的程式碼不可超過 64 KB。');
+      return;
+    }
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      if (bytes.includes(0)) {
+        setError('檔案包含無效的二進位內容（NUL byte），請上傳純文字 Python 檔。');
+        return;
+      }
+      const decoder = new TextDecoder('utf-8', { fatal: true });
+      const text = decoder.decode(bytes);
+      setError('');
+      change(text);
+      setSaveStatus(`已載入 ${file.name}，等待同步`);
+    } catch {
+      setError('檔案編碼不是有效的 UTF-8，請轉換為 UTF-8 後重新上傳。');
+    }
+  };
   const submit=async(mode:string)=>{
     if(!p)return;setBusy(true);setError('');const payload={version:p.version,mode,code:mode==='concept'?'':codeRef.current,answer:mode==='concept'?answer:''};const serialized=JSON.stringify(payload);
     if(request.current?.payload!==serialized)request.current={payload:serialized,id:crypto.randomUUID()};
@@ -772,7 +797,7 @@ function Workspace({pid,api,uid,token}:{pid:string;api:Api;uid:string;token:stri
   return <section className="apcs"><a href={backHref} onClick={()=>{void save()}}>← {p.kind === 'concept' ? `返回 ${p.language || '其他'} 觀念題` : 'APCS 題庫'}</a><div className="apcs-heading"><div><p className="eyebrow">{p.kind === 'concept' ? '觀念（理論）' : `實作 · ${lv}`} · {p.exam} · {p.language}</p><h1>{p.title}</h1><p>{p.topic} · {p.judge_label}</p></div></div>
     {error&&<p role="alert" className="notice error">{error}</p>}
     <div className="apcs-workspace"><article className="apcs-statement"><Markdown text={p.body} plainCode={p.kind==='concept'}/>{p.kind==='coding'&&p.assets?.map(a=><Asset key={a.index} pid={pid} {...a} token={token}/>)}<details><summary>題目來源與核對狀態</summary><p>{p.content_status}</p>{p.sources.map(s=><p key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.label}</a></p>)}</details></article>
-    <aside className="apcs-editor">{p.kind==='coding'?<><div className="apcs-editor-title"><h2>Python 3</h2><span role="status">{saveStatus}</span></div><label htmlFor="apcs-code">你的程式</label><textarea id="apcs-code" spellCheck={false} value={code} onChange={e=>change(e.target.value)} onKeyDown={e=>{if(e.key==='Tab'){e.preventDefault();const t=e.currentTarget;const start=t.selectionStart;const end=t.selectionEnd;change(code.slice(0,start)+'    '+code.slice(end));requestAnimationFrame(()=>{t.selectionStart=t.selectionEnd=start+4})}}}/><div className="apcs-actions"><button onClick={()=>void save(true)}>儲存本機稿</button><button disabled={busy||!code.trim()||!p.samples?.length} onClick={()=>void submit('sample')}>範例試跑</button><button className="primary" disabled={busy||!code.trim()||!p.judge_ready} onClick={()=>void submit('judge')}>提交評測</button></div><p className="muted">{p.judge_ready?'以 Study 測資判分，不換算官方級分。':'測資尚待核對，目前提供範例試跑；通過範例不計整題完成。'}</p></>:<><h2>第 {p.title.match(/第 (\d+) 題/)?.[1] || p.number || ''} 題作答</h2><fieldset><legend>選擇答案</legend>{(p.choices?.length ? p.choices : (p.options||[]).map(o=>({label:o,value:o,text:''}))).map(ch=><label className={`apcs-option ${answer===ch.value?'selected':''}`} key={ch.value}><input type="radio" name="answer" checked={answer===ch.value} onChange={()=>setAnswer(ch.value)}/><span className="apcs-opt-badge">{ch.label}</span>{ch.text && ch.text!==ch.label ? <span className="apcs-opt-text">{ch.text}</span> : null}</label>)}</fieldset><button className="primary" disabled={!answer||busy} onClick={()=>void submit('concept')}>交卷並檢討</button></>}
+    <aside className="apcs-editor">{p.kind==='coding'?<><div className="apcs-editor-title"><h2>Python 3</h2><span role="status">{saveStatus}</span></div><label htmlFor="apcs-code">你的程式</label><textarea id="apcs-code" spellCheck={false} value={code} onChange={e=>change(e.target.value)} onKeyDown={e=>{if(e.key==='Tab'){e.preventDefault();const t=e.currentTarget;const start=t.selectionStart;const end=t.selectionEnd;change(code.slice(0,start)+'    '+code.slice(end));requestAnimationFrame(()=>{t.selectionStart=t.selectionEnd=start+4})}}}/><input ref={uploadInputRef} type="file" accept=".py,.txt" hidden onChange={e=>void handleFileUpload(e)}/><div className="apcs-actions"><button type="button" onClick={()=>uploadInputRef.current?.click()}>上傳 .py 檔案</button><button onClick={()=>void save(true)}>儲存本機稿</button><button disabled={busy||!code.trim()||!p.samples?.length} onClick={()=>void submit('sample')}>範例試跑</button><button className="primary" disabled={busy||!code.trim()||!p.judge_ready} onClick={()=>void submit('judge')}>提交評測</button></div><p className="muted">{p.judge_ready?'以 Study 測資判分，不換算官方級分。':'測資尚待核對，目前提供範例試跑；通過範例不計整題完成。'}</p></>:<><h2>第 {p.title.match(/第 (\d+) 題/)?.[1] || p.number || ''} 題作答</h2><fieldset><legend>選擇答案</legend>{(p.choices?.length ? p.choices : (p.options||[]).map(o=>({label:o,value:o,text:''}))).map(ch=><label className={`apcs-option ${answer===ch.value?'selected':''}`} key={ch.value}><input type="radio" name="answer" checked={answer===ch.value} onChange={()=>setAnswer(ch.value)}/><span className="apcs-opt-badge">{ch.label}</span>{ch.text && ch.text!==ch.label ? <span className="apcs-opt-text">{ch.text}</span> : null}</label>)}</fieldset><button className="primary" disabled={!answer||busy} onClick={()=>void submit('concept')}>交卷並檢討</button></>}
       {current&&<Result s={current}/>}
       <details className="apcs-history"><summary>提交紀錄（{history.length}）</summary>{history.map(s=><button key={s.id} onClick={()=>apiRef.current('/apcs/submissions/'+s.id).then(setCurrent).catch(e=>setError(e.message))}>{new Date(s.created*1000).toLocaleString()} · {s.mode==='sample'?'範例':s.mode==='concept'?'觀念':'評測'} · {s.state==='done'?verdicts[s.result.verdict||'']:s.state==='running'?'評測中':'排隊中'}</button>)}</details>
       {current?.code&&<details><summary>查看這次提交的程式</summary><IdeCodeBlock code={current.code} language="python" filename="submission.py"/></details>}

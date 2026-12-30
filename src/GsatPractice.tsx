@@ -5,7 +5,7 @@ type Api = (path: string, init?: RequestInit) => Promise<any>;
 
 export type ExamPaper = {
   id: string;
-  track: "term" | "gsat" | "apcs";
+  track: "term" | "gsat" | "apcs" | "cap";
   title: string;
   subject: string;
   year: number;
@@ -246,11 +246,14 @@ export function GsatPractice({
   api,
   initialQuery,
   onNavigate,
+  track = "gsat",
 }: {
   api: Api;
   initialQuery?: string;
   onNavigate: (hashRoute: string) => void;
+  track?: "gsat" | "cap";
 }) {
+  const isCap = track === "cap";
   const parsed = new URLSearchParams(initialQuery || "");
   const initialSubject = (() => {
     const raw = parsed.get("subject") || "";
@@ -272,7 +275,7 @@ export function GsatPractice({
   const [startingId, setStartingId] = useState("");
 
   // Custom filtered practice state
-  const [customSubject, setCustomSubject] = useState(initialSubject || "數學 A");
+  const [customSubject, setCustomSubject] = useState(initialSubject || (isCap ? "國文" : "數學 A"));
   const [subSubject, setSubSubject] = useState("");
   const [tagId, setTagId] = useState("");
   const [interactionKind, setInteractionKind] = useState("");
@@ -290,7 +293,7 @@ export function GsatPractice({
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    Promise.all([api("/papers?track=gsat"), api("/catalog?track=gsat")])
+    Promise.all([api(`/papers?track=${track}`), api(`/catalog?track=${track}`)])
       .then(([pRes, cRes]) => {
         if (!alive) return;
         setPapers(pRes.papers || []);
@@ -303,7 +306,7 @@ export function GsatPractice({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [track]);
 
   const filteredPapers = useMemo(
     () =>
@@ -325,7 +328,7 @@ export function GsatPractice({
       const s = await api("/sessions", {
         method: "POST",
         body: JSON.stringify({
-          track: "gsat",
+          track,
           mode: "paper",
           paper_id: paper.id,
         }),
@@ -344,7 +347,7 @@ export function GsatPractice({
       const s = await api("/sessions", {
         method: "POST",
         body: JSON.stringify({
-          track: "gsat",
+          track,
           subject: customSubject,
           sub_subject: subSubject,
           tag_id: tagId,
@@ -368,19 +371,25 @@ export function GsatPractice({
     <section className="gsat-practice">
       <div className="page-heading">
         <div>
-          <div className="eyebrow">GSAT · ELECTRONIC EXAM PRACTICE</div>
-          <h1>學測電子化刷題</h1>
+          <div className="eyebrow">
+            {isCap ? "CAP · JUNIOR HIGH EXAM PRACTICE" : "GSAT · ELECTRONIC EXAM PRACTICE"}
+          </div>
+          <h1>{isCap ? "會考歷屆刷題" : "學測電子化刷題"}</h1>
           <p>
-            111–115 學年度共 {papers.length} 份官方歷屆試卷（{totalReady} 題），全面電子化互動答題，無原版整頁圖片。
+            {isCap
+              ? `104–115 年共 ${papers.length} 份官方會考歷屆試卷（${totalReady} 題，含數學非選、排除英聽音檔），純文字電子化互動答題。`
+              : `111–115 學年度共 ${papers.length} 份官方歷屆試卷（${totalReady} 題），全面電子化互動答題，無原版整頁圖片。`}
           </p>
         </div>
-        <a className="section-filter-btn" href="#gsat-archive">
-          <BookMarked size={15} />
-          備查原卷 PDF
-        </a>
+        {!isCap && (
+          <a className="section-filter-btn" href="#gsat-archive">
+            <BookMarked size={15} />
+            備查原卷 PDF
+          </a>
+        )}
       </div>
 
-      <div className="practice-mode-tabs" role="tablist" aria-label="學測刷題方式">
+      <div className="practice-mode-tabs" role="tablist" aria-label={isCap ? "會考刷題方式" : "學測刷題方式"}>
         <button
           type="button"
           role="tab"
@@ -441,7 +450,7 @@ export function GsatPractice({
             ))}
           </div>
 
-          <div className="gsat-pill-row" role="group" aria-label="篩選學測科目">
+          <div className="gsat-pill-row" role="group" aria-label={isCap ? "篩選會考科目" : "篩選學測科目"}>
             <span className="gsat-pill-label">科目</span>
             <button
               type="button"

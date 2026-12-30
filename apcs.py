@@ -9,7 +9,7 @@ from typing import Literal
 
 from fastapi import Depends, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 def encoded(value):
@@ -125,10 +125,24 @@ class Submission(BaseModel):
     code: str = Field(default='', max_length=65536)
     answer: str = Field(default='', max_length=10000)
 
+    @field_validator('code', 'answer')
+    @classmethod
+    def no_nul_bytes(cls, v: str) -> str:
+        if '\x00' in v:
+            raise ValueError('輸入不可包含空位元組（NUL）或二進位內容')
+        return v
+
 
 class Draft(BaseModel):
     code: str = Field(max_length=65536)
     revision: int = Field(ge=0)
+
+    @field_validator('code')
+    @classmethod
+    def no_nul_bytes(cls, v: str) -> str:
+        if '\x00' in v:
+            raise ValueError('程式碼不可包含空位元組（NUL）或二進位內容')
+        return v
 
 
 def install(app, db, user, root):

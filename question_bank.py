@@ -82,7 +82,7 @@ def init_bank_schema(conn) -> None:
     CREATE INDEX IF NOT EXISTS idx_qv_source_id ON question_versions(source_id);
     CREATE TABLE IF NOT EXISTS exam_papers (
       id TEXT PRIMARY KEY,
-      track TEXT NOT NULL CHECK(track IN ('term', 'gsat', 'apcs', 'motorcycle')),
+      track TEXT NOT NULL CHECK(track IN ('term', 'gsat', 'apcs', 'motorcycle', 'cap')),
       title TEXT NOT NULL,
       subject TEXT NOT NULL,
       year INTEGER NOT NULL DEFAULT 0,
@@ -113,7 +113,7 @@ def init_bank_schema(conn) -> None:
     CREATE TABLE IF NOT EXISTS question_catalog (
       source_id TEXT PRIMARY KEY,
       version_id TEXT NOT NULL REFERENCES question_versions(id),
-      track TEXT NOT NULL CHECK(track IN ('term', 'gsat', 'apcs', 'motorcycle')),
+      track TEXT NOT NULL CHECK(track IN ('term', 'gsat', 'apcs', 'motorcycle', 'cap')),
       paper_id TEXT REFERENCES exam_papers(id),
       paper_order INTEGER NOT NULL DEFAULT 0,
       slot_key TEXT,
@@ -497,7 +497,7 @@ def validate_paper_package(pkg: dict[str, Any], rendered_dir: Path | None = None
     for req in ('id', 'track', 'title', 'subject'):
         if not paper.get(req):
             errors.append(f'paper missing required field: {req}')
-    if paper.get('track') not in ('term', 'gsat', 'apcs', 'motorcycle'):
+    if paper.get('track') not in ('term', 'gsat', 'apcs', 'motorcycle', 'cap'):
         errors.append(f"invalid paper.track: {paper.get('track')}")
     if not questions:
         errors.append('paper package contains 0 questions')

@@ -95,7 +95,9 @@ def import_catalog_into(c, catalog):
             q.get('answer', ''), q.get('explanation', ''), q.get('difficulty', ''),
             q.get('subject', ''), int(q.get('year', 0)), q.get('term', ''), str(q.get('number', '')),
             q.get('unit', ''), q.get('concept', ''), q.get('grading', 'auto'), q.get('status', 'ready'),
-            json.dumps(q.get('images', []), ensure_ascii=False), q.get('source', ''), version, now, now
+            json.dumps(q.get('images', []), ensure_ascii=False),
+            json.dumps(q.get('source', ''), ensure_ascii=False) if isinstance(q.get('source'), (dict, list)) else str(q.get('source', '') or ''),
+            version, now, now
         ))
         indexed_items.append((qid, q['status'], q))
 

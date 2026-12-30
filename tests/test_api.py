@@ -99,14 +99,45 @@ def test_draft_revision_pending_self_and_empty_answer(client):
     assert stats['review']==1 and stats['reasons']['calculation']==1
 
 
-def test_answerless_choice_is_recorded_not_automatically_marked_wrong(client):
-    # The catalog contains answerless choices.  They must retain their choice
-    # controls and produce a self/pending attempt, never an invented verdict.
-    created=client.post('/study/api/sessions',headers=auth(),json={'subject':'國語文','count':20}).json()
-    session=client.get('/study/api/sessions/'+created['id'],headers=auth()).json()
-    q=next(item for item in session['questions'] if item['kind'] in ('single','multiple') and item['grading']=='record')
-    result=submit(client,session,q,[q['options'][0]]).json()
-    assert result['method']=='self' and result['result']=='pending'
+def test_answerless_choice_is_excluded_from_practice_and_catalog(client):
+    # Answerless choice questions (grading='record' or empty correct) must never
+    # enter ready practice sessions or question listings.
+    rows = client.get('/study/api/questions?subject=國語文&limit=200', headers=auth()).json()
+    for q in rows:
+        if q['kind'] in ('single', 'multiple'):
+            assert q['grading'] != 'record'
+            assert private(client, q['id']).get('correct')
+    created = client.post('/study/api/sessions', headers=auth(), json={'subject': '國語文', 'count': 20}).json()
+    session = client.get('/study/api/sessions/' + created['id'], headers=auth()).json()
+    for q in session['questions']:
+        if q['kind'] in ('single', 'multiple'):
+            assert q['grading'] != 'record'
+            assert private(client, q['id']).get('correct')
+
+
+def test_flagged_question_is_excluded_from_all_ready_endpoints(client):
+    app = client.app_module
+    rows = client.get('/study/api/questions?subject=數學%20A&limit=50', headers=auth()).json()
+    target = rows[0]
+    paper_id = target.get('paper_id')
+    before_cat = next(s for s in client.get('/study/api/catalog', headers=auth()).json()['subjects'] if s['name'] == '數學 A')['ready']
+    with app.db() as d:
+        d.execute(
+            "INSERT INTO question_audits(question_id, audit_status, reason, updated_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(question_id) DO UPDATE SET audit_status='flagged', reason=excluded.reason",
+            (target['id'], 'flagged', '回歸測試標記', time.time()),
+        )
+    after_rows = client.get('/study/api/questions?subject=數學%20A&limit=200', headers=auth()).json()
+    assert not any(q['id'] == target['id'] for q in after_rows)
+    after_cat = next(s for s in client.get('/study/api/catalog', headers=auth()).json()['subjects'] if s['name'] == '數學 A')['ready']
+    assert after_cat == before_cat - 1
+    if paper_id:
+        paper_qs = client.get(f'/study/api/questions?paper_id={paper_id}&limit=200', headers=auth()).json()
+        assert not any(q['id'] == target['id'] for q in paper_qs)
+        r = client.post('/study/api/sessions', headers=auth(), json={'mode': 'paper', 'paper_id': paper_id})
+        if r.status_code == 200:
+            s = client.get('/study/api/sessions/' + r.json()['id'], headers=auth()).json()
+            assert not any(q['id'] == target['id'] for q in s['questions'])
 
 
 def test_import_catalog_quarantines_a_structurally_bad_ready_item(client,tmp_path,monkeypatch):

@@ -66,7 +66,7 @@ type Question = {
   paper_id?: string;
   paper_title?: string;
   paper_order?: number;
-  exam_track?: "term" | "gsat" | "apcs" | "motorcycle";
+  exam_track?: "term" | "gsat" | "apcs" | "motorcycle" | "cap";
   language?: string;
   kind: string;
   concept: string;
@@ -368,6 +368,7 @@ function App() {
             ["home", "學習首頁", House],
             ["vocab", "國中 1200 單字", Languages],
             ["practice", "段考練習", BookOpen],
+            ["cap", "會考歷屆", FileText],
             ["gsat", "學測", BookMarked],
             ["information", "資訊類", Code2],
             ["motorcycle", "機車筆試", MapPin],
@@ -426,6 +427,7 @@ function App() {
                     apcs: "APCS 題庫",
                     ctf: "CTF 資安",
                     gsat: "學測刷題",
+                    cap: "會考歷屆",
                     "gsat-archive": "學測原卷備查",
                     term: "段考原卷",
                     information: "資訊類",
@@ -463,7 +465,8 @@ function App() {
               </div>
             )}
             {active === "term" && <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"term"} track="term" initialId={routeParts[1]} initialQuery={routeQuery} api={api} token={token}/></React.Suspense>}
-            {active === "gsat" && (access?.gsat ? <React.Suspense fallback={<p role="status">正在載入學測題庫…</p>}><GsatPractice key={token+"gsat"} api={api} initialQuery={routeQuery} onNavigate={navigate}/></React.Suspense> : <p>此帳號沒有可存取的學測資料。</p>)}
+            {active === "cap" && <React.Suspense fallback={<p role="status">正在載入會考題庫…</p>}><GsatPractice key={token+"cap"} track="cap" api={api} initialQuery={routeQuery} onNavigate={navigate}/></React.Suspense>}
+            {active === "gsat" && (access?.gsat ? <React.Suspense fallback={<p role="status">正在載入學測題庫…</p>}><GsatPractice key={token+"gsat"} track="gsat" api={api} initialQuery={routeQuery} onNavigate={navigate}/></React.Suspense> : <p>此帳號沒有可存取的學測資料。</p>)}
             {active === "gsat-archive" && (access?.gsat ? <React.Suspense fallback={<p role="status">正在載入原卷備查…</p>}><Library key={token+"gsat-archive"} track="gsat" initialQuery={routeQuery} api={api} token={token}/></React.Suspense> : <p>此帳號沒有可存取的學測資料。</p>)}
             {active === "ctf" && <React.Suspense fallback={<p role="status">正在載入題庫…</p>}><Library key={token+"ctf"} track="ctf" initialQuery={routeQuery} api={api} token={token} /></React.Suspense>}
             {active === "motorcycle" && <Motorcycle key={uid} api={api} />}
@@ -1463,10 +1466,12 @@ function SessionPage({sid, token, uid, api, updated}: {
             ? 'motorcycle'
             : session.filters.track === 'gsat'
               ? 'gsat'
-              : session.filters.track === 'apcs'
-                ? 'apcs?kind=concept'
-                : 'practice/' + session.filters.subject
-        )}>{session.filters.subject === '機車筆試' ? '查看弱點與下一步' : session.filters.track === 'gsat' ? '返回學測刷題' : '再練一組'}</button>
+              : session.filters.track === 'cap'
+                ? 'cap'
+                : session.filters.track === 'apcs'
+                  ? 'apcs?kind=concept'
+                  : 'practice/' + session.filters.subject
+        )}>{session.filters.subject === '機車筆試' ? '查看弱點與下一步' : session.filters.track === 'gsat' ? '返回學測刷題' : session.filters.track === 'cap' ? '返回會考歷屆' : '再練一組'}</button>
       </div>
     </section>;
   }
@@ -2002,7 +2007,7 @@ function QuestionWork({q, sid, token, api, work, attempt, reviewing, locked, onW
     <div className="work-grid" ref={workElement}>
       <section className="panel question-panel" tabIndex={-1}>
         <div className="question-tags">
-          <span>{q.exam_track === "gsat" ? `${q.year} 學測` : q.exam_track === "apcs" ? `APCS ${q.year || ""}`.trim() : yearLabel(q.year, q.subject)}</span>
+          <span>{q.exam_track === "gsat" ? `${q.year} 學測` : q.exam_track === "cap" ? `${q.year} 會考` : q.exam_track === "apcs" ? `APCS ${q.year || ""}`.trim() : yearLabel(q.year, q.subject)}</span>
           {q.sub_subject && <span>{q.sub_subject}</span>}
           <span>{interactionLabels[q.question_type || ''] || q.question_type || interactionLabels[parsed.interactionKind] || labels[q.kind]}</span>
           {q.difficulty && (

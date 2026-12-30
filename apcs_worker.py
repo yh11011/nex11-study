@@ -54,9 +54,11 @@ class Runner:
             (path / 'main.py').write_text(code)
             (path / 'main.py').chmod(0o444)
             args = ['docker', 'run', '-i', '--name', name, '--label', f'study.apcs={self.namespace}',
-                    '--runtime=runsc', '--network=none', '--read-only', '--cap-drop=ALL',
+                    '--runtime=runsc', '--network=none', '--ipc=none', '--read-only', '--cap-drop=ALL',
                     '--security-opt=no-new-privileges', '--user=65534:65534', '--memory=256m',
-                    '--memory-swap=256m', '--cpus=1', '--pids-limit=32', '--ulimit', 'nofile=64:64',
+                    '--memory-swap=256m', '--cpus=1', '--pids-limit=32',
+                    '--ulimit', 'nofile=64:64', '--ulimit', 'nproc=32:32',
+                    '--ulimit', 'fsize=1048576:1048576', '--ulimit', 'core=0:0',
                     '--tmpfs', '/tmp:rw,noexec,nosuid,nodev,size=32m', '--workdir=/tmp',
                     '--mount', f'type=bind,src={path},dst=/submission,readonly',
                     '--env', f'CPU_SECONDS={cpu}', '--env', 'PYTHONDONTWRITEBYTECODE=1',

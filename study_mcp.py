@@ -237,7 +237,7 @@ def install(app, db, user, root, unpack, question, library, analytics):
                 s = str(r['user_id']).strip()
                 if s in users:
                     users[s]['role'] = r['role']
-        for tbl in ('sessions', 'attempts', 'vocab_user_progress', 'vocab_quiz_attempts', 'vocab_sessions', 'library_progress', 'learning_summaries'):
+        for tbl in ('sessions', 'attempts', 'vocab_user_progress', 'vocab_quiz_attempts', 'vocab_sessions', 'library_progress', 'learning_summaries', 'apcs_submissions', 'apcs_drafts'):
             if _has_table(c, tbl):
                 cols = {col[1] for col in c.execute(f'PRAGMA table_info({tbl})').fetchall()}
                 if 'user_id' in cols:
@@ -348,30 +348,249 @@ def install(app, db, user, root, unpack, question, library, analytics):
     def page(items,offset,limit):
         return {'items':items[offset:offset+limit],'total':len(items),'next_offset':offset+limit if offset+limit<len(items) else None}
 
-    @tool()
-    def list_catalog() -> dict[str, Any]:
-        """List authorized data types, question subjects/concepts, and library tracks."""
-        owner=uid()
-        with db() as c:
-            qs=[unpack(r) for r in c.execute('SELECT * FROM question_versions WHERE active=1')]
-        return {'question_subjects':sorted({q['subject'] for q in qs}), 'concepts':sorted({q['concept'] for q in qs}),
-                'library':{track:len(library['listing'](track,owner)) for track in ('gsat','ctf','term')},
-                'types':['question','gsat','ctf','term','summary','records'], 'website':BASE+'/#mcp'}
+    def _apcs_private_dir() -> Path:
+        return Path(os.environ.get('STUDY_LIBRARY_DIR', str(root / 'data/private'))).resolve()
+
+    def _apcs_test_summary(p: dict[str, Any]) -> dict[str, Any]:
+        samples = p.get('samples') or []
+        tests = p.get('tests') or []
+        return {
+            'sample_count': len(samples),
+            'hidden_test_count': len(tests),
+            'has_hidden_tests': bool(tests),
+            'comparator': p.get('comparator', 'tokens'),
+            'judge_ready': bool(p.get('judge_ready')),
+            'judge_label': p.get('judge_label', ''),
+        }
+
+    def _apcs_coding_rows(c, owner: str) -> list[tuple[Any, dict[str, Any]]]:
+        if not _has_table(c, 'apcs_versions'):
+            return []
+        from apcs import allowed as apcs_allowed
+        out = []
+        for row in c.execute('SELECT id, problem_id, content, active FROM apcs_versions WHERE active=1').fetchall():
+            p = json.loads(row['content'])
+            if p.get('kind') == 'coding' and apcs_allowed(p, owner):
+                out.append((row, p))
+        out.sort(key=lambda item: (str(item[1].get('exam', '')), str(item[1].get('id', ''))), reverse=True)
+        return out
+
+    def _apcs_progress_map(c, owner: str) -> dict[str, dict[str, Any]]:
+        if not (_has_table(c, 'apcs_submissions') and _has_table(c, 'apcs_versions')):
+            return {}
+        stats: dict[str, dict[str, Any]] = {}
+        rows = c.execute(
+            '''SELECT v.problem_id, s.mode, s.state, s.result, s.created
+               FROM apcs_submissions s
+               JOIN apcs_versions v ON v.id = s.version_id
+               WHERE s.user_id=?
+               ORDER BY s.created DESC, s.id DESC''',
+            (owner,),
+        ).fetchall()
+        for r in rows:
+            pid = r['problem_id']
+            res = json.loads(r['result'] or '{}')
+            verdict = res.get('verdict', '')
+            st = stats.get(pid)
+            if st is None:
+                st = {
+                    'attempts': 0,
+                    'judge_attempts': 0,
+                    'sample_attempts': 0,
+                    'solved': False,
+                    'latest_verdict': verdict,
+                    'latest_mode': r['mode'],
+                    'latest_state': r['state'],
+                    'latest_created': r['created'],
+                }
+                stats[pid] = st
+            st['attempts'] += 1
+            if r['mode'] == 'judge':
+                st['judge_attempts'] += 1
+            elif r['mode'] == 'sample':
+                st['sample_attempts'] += 1
+            if r['state'] == 'done' and r['mode'] == 'judge' and verdict == 'AC':
+                st['solved'] = True
+        return stats
+
+    def _apcs_empty_progress() -> dict[str, Any]:
+        return {
+            'attempts': 0,
+            'judge_attempts': 0,
+            'sample_attempts': 0,
+            'solved': False,
+            'latest_verdict': '',
+            'latest_mode': '',
+            'latest_state': '',
+            'latest_created': None,
+        }
+
+    def _apcs_format_submission(row, problem: dict[str, Any], include_code: bool = False) -> dict[str, Any]:
+        from apcs import problem_level as apcs_problem_level
+        res = json.loads(row['result'] or '{}')
+        code = row['code'] or ''
+        item = {
+            'id': row['id'],
+            'problem_id': problem.get('id', row['problem_id']),
+            'problem_title': problem.get('title', row['problem_id']),
+            'problem_kind': problem.get('kind', 'coding'),
+            'exam': problem.get('exam', ''),
+            'level': apcs_problem_level(problem),
+            'version_id': row['version_id'],
+            'mode': row['mode'],
+            'state': row['state'],
+            'verdict': res.get('verdict', ''),
+            'passed': res.get('passed'),
+            'total': res.get('total'),
+            'result': res,
+            'code_length': len(code),
+            'created': row['created'],
+            'started': row['started'],
+            'finished': row['finished'],
+            'runtime': row['runtime'],
+        }
+        if include_code:
+            item['code'] = code[:20000]
+            item['code_truncated'] = len(code) > 20000
+        else:
+            item['code_excerpt'] = code[:300]
+        return item
+
+    def _apcs_submission_rows(c, owner: str, coding_only: bool = False, problem_id: str = '', mode: str = '', verdict: str = '', submission_id: str = '', include_code: bool = False) -> list[dict[str, Any]]:
+        if not (_has_table(c, 'apcs_submissions') and _has_table(c, 'apcs_versions')):
+            return []
+        from apcs import allowed as apcs_allowed
+        active_by_pid = {
+            r['problem_id']: json.loads(r['content'])
+            for r in c.execute('SELECT problem_id, content FROM apcs_versions WHERE active=1').fetchall()
+        }
+        clauses = ['s.user_id=?']
+        params: list[Any] = [owner]
+        if problem_id:
+            clauses.append('v.problem_id=?')
+            params.append(problem_id)
+        if mode:
+            clauses.append('s.mode=?')
+            params.append(mode)
+        if submission_id:
+            clauses.append('s.id=?')
+            params.append(submission_id)
+        rows = c.execute(
+            f'''SELECT s.id, s.version_id, s.mode, s.code, s.state, s.result, s.created, s.started, s.finished, s.runtime,
+                       v.problem_id, v.content
+                FROM apcs_submissions s
+                JOIN apcs_versions v ON v.id = s.version_id
+                WHERE {' AND '.join(clauses)}
+                ORDER BY s.created DESC, s.id DESC''',
+            params,
+        ).fetchall()
+        out = []
+        v_filter = verdict.strip().upper()
+        for r in rows:
+            p = active_by_pid.get(r['problem_id']) or json.loads(r['content'])
+            if not apcs_allowed(p, owner):
+                continue
+            if coding_only and p.get('kind') != 'coding':
+                continue
+            item = _apcs_format_submission(r, p, include_code=include_code)
+            if v_filter and str(item.get('verdict') or '').upper() != v_filter:
+                continue
+            out.append(item)
+        return out
+
+    def _apcs_draft_rows(c, owner: str, coding_only: bool = False, problem_id: str = '', include_code: bool = True) -> list[dict[str, Any]]:
+        if not (_has_table(c, 'apcs_drafts') and _has_table(c, 'apcs_versions')):
+            return []
+        from apcs import allowed as apcs_allowed, problem_level as apcs_problem_level
+        clauses = ['d.user_id=?']
+        params: list[Any] = [owner]
+        if problem_id:
+            clauses.append('d.problem_id=?')
+            params.append(problem_id)
+        rows = c.execute(
+            f'''SELECT d.problem_id, d.code, d.revision, d.updated, v.content
+                FROM apcs_drafts d
+                JOIN apcs_versions v ON v.problem_id = d.problem_id AND v.active=1
+                WHERE {' AND '.join(clauses)}
+                ORDER BY d.updated DESC, d.problem_id''',
+            params,
+        ).fetchall()
+        out = []
+        for r in rows:
+            p = json.loads(r['content'])
+            if not apcs_allowed(p, owner):
+                continue
+            if coding_only and p.get('kind') != 'coding':
+                continue
+            code = r['code'] or ''
+            entry = {
+                'problem_id': r['problem_id'],
+                'title': p.get('title', r['problem_id']),
+                'exam': p.get('exam', ''),
+                'level': apcs_problem_level(p),
+                'kind': p.get('kind', 'coding'),
+                'revision': int(r['revision']),
+                'updated': r['updated'],
+                'code_length': len(code),
+            }
+            if include_code:
+                entry['code'] = code[:20000]
+                entry['code_truncated'] = len(code) > 20000
+            else:
+                entry['code_excerpt'] = code[:300]
+            out.append(entry)
+        return out
 
     @tool()
-    def search(query: Annotated[str,Field(max_length=300)]='', kind: Literal['all','question','gsat','ctf','term','summary']='all',
+    def list_catalog() -> dict[str, Any]:
+        """List authorized data types, question subjects/concepts, library tracks, and APCS coding bank summary."""
+        owner=uid()
+        from apcs import problem_level as apcs_problem_level
+        with db() as c:
+            qs=[unpack(r) for r in c.execute('SELECT * FROM question_versions WHERE active=1')]
+            apcs_rows = _apcs_coding_rows(c, owner)
+        level_counts: dict[str, int] = {}
+        topics_set: set[str] = set()
+        exams_set: set[str] = set()
+        judge_ready_count = 0
+        for _, p in apcs_rows:
+            lv = apcs_problem_level(p)
+            level_counts[lv] = level_counts.get(lv, 0) + 1
+            if p.get('topic'):
+                topics_set.add(p['topic'])
+            if p.get('exam'):
+                exams_set.add(p['exam'])
+            if p.get('judge_ready'):
+                judge_ready_count += 1
+        return {'question_subjects':sorted({q['subject'] for q in qs}), 'concepts':sorted({q['concept'] for q in qs}),
+                'library':{track:len(library['listing'](track,owner)) for track in ('gsat','ctf','term')},
+                'apcs_coding':{
+                    'total': len(apcs_rows),
+                    'judge_ready': judge_ready_count,
+                    'sample_only': len(apcs_rows) - judge_ready_count,
+                    'levels': level_counts,
+                    'topics': sorted(topics_set),
+                    'exams': sorted(exams_set, reverse=True),
+                    'website': BASE + '/#apcs',
+                },
+                'types':['question','gsat','ctf','term','apcs_coding','summary','records'], 'website':BASE+'/#mcp'}
+
+    @tool()
+    def search(query: Annotated[str,Field(max_length=300)]='', kind: Literal['all','question','gsat','ctf','term','apcs_coding','summary']='all',
                subject: str='', concept: str='', year: int=0, exam: int=0, series: str='', readiness: str='',
                semester: int=0, interaction_kind: str='',
+               level: str='', judge_ready: bool | None=None,
                user_status: Literal['all','unseen','wrong','review']='all',
                audit_status: Literal['usable','all','verified','unverified','flagged']='usable',
                compact: bool=False,
                offset: Annotated[int,Field(ge=0)]=0, limit: Annotated[int,Field(ge=1,le=200)]=20) -> dict[str, Any]:
-        """Search authorized metadata, question text, library descriptions and summary text."""
+        """Search authorized metadata, question text, library descriptions, APCS coding problems, and summary text."""
         owner=uid(); rows=[]; unavailable=[]
         if not compact and limit>50:
             limit=50
         def matches(text):return query.casefold() in text.casefold()
-        if kind in ('all','question'):
+        apcs_only_filters = bool(level.strip()) or judge_ready is not None
+        if kind in ('all','question') and not apcs_only_filters:
             with db() as c:
                 audits={r['question_id']:dict(r) for r in c.execute('SELECT question_id,audit_status,reason FROM question_audits').fetchall()}
                 latest_by_qid={}
@@ -432,25 +651,96 @@ def install(app, db, user, root, unpack, question, library, analytics):
                             })
                         else:
                             rows.append({'type':'question','id':q['id'],'title':q['subject']+' '+str(q['number']), 'concept':q['concept'],'status':q['status'],'audit_status':a_status,'user_result':u_result,'source':q['source'],'excerpt':q['body'][:500]})
-        for track in ('gsat','ctf','term'):
-            if kind not in ('all',track):continue
-            for item in library['listing'](track,owner):
-                if subject and item.get('subject')!=subject:continue
-                series_id=item.get('series',{}).get('id') if isinstance(item.get('series'),dict) else item.get('series')
-                if ((series and series_id!=series) or (readiness and item.get('readiness')!=readiness)
-                        or (year and str(item.get('year',''))!=str(year))):continue
-                if matches(json.dumps(item,ensure_ascii=False)):
-                    rows.append({'type':track,'id':item['id'],'title':item.get('title',item['id']),'excerpt':item.get('description','')[:500], 'readiness':item.get('readiness'),'website':BASE+'/#'+track})
-        if kind in ('all','summary'):
+        if not apcs_only_filters:
+            for track in ('gsat','ctf','term'):
+                if kind not in ('all',track):continue
+                for item in library['listing'](track,owner):
+                    if subject and item.get('subject')!=subject:continue
+                    series_id=item.get('series',{}).get('id') if isinstance(item.get('series'),dict) else item.get('series')
+                    if ((series and series_id!=series) or (readiness and item.get('readiness')!=readiness)
+                            or (year and str(item.get('year',''))!=str(year))):continue
+                    if matches(json.dumps(item,ensure_ascii=False)):
+                        rows.append({'type':track,'id':item['id'],'title':item.get('title',item['id']),'excerpt':item.get('description','')[:500], 'readiness':item.get('readiness'),'website':BASE+'/#'+track})
+        if kind in ('all','apcs_coding'):
+            non_apcs_filter = (
+                bool(series or readiness or semester or interaction_kind or exam)
+                or (bool(subject) and subject.strip().upper() != 'APCS')
+                or (kind == 'all' and audit_status not in ('usable', 'all'))
+            )
+            if not non_apcs_filter:
+                from apcs import problem_level as apcs_problem_level
+                with db() as c:
+                    apcs_rows = _apcs_coding_rows(c, owner)
+                    prog_map = _apcs_progress_map(c, owner)
+                lv_filter = level.strip()
+                for _, p in apcs_rows:
+                    lv = apcs_problem_level(p)
+                    if concept and p.get('topic', '') != concept:
+                        continue
+                    if lv_filter and lv != lv_filter:
+                        continue
+                    if judge_ready is not None and bool(p.get('judge_ready')) != judge_ready:
+                        continue
+                    if year:
+                        exam_str = str(p.get('exam', ''))
+                        exam_yr = int(exam_str[:4]) if len(exam_str) >= 4 and exam_str[:4].isdigit() else 0
+                        if exam_yr != year and (exam_yr - 1911) != year:
+                            continue
+                    prog = prog_map.get(p['id']) or _apcs_empty_progress()
+                    if user_status == 'unseen' and prog['attempts'] > 0:
+                        continue
+                    if user_status in ('wrong', 'review') and (prog['attempts'] == 0 or prog['solved']):
+                        continue
+                    haystack = ' '.join(str(x) for x in (p.get('id',''), p.get('title',''), p.get('exam',''), p.get('topic',''), lv, p.get('body','')))
+                    if matches(haystack):
+                        if compact:
+                            rows.append({
+                                'type': 'apcs_coding',
+                                'id': p['id'],
+                                'title': p.get('title', p['id']),
+                                'exam': p.get('exam', ''),
+                                'number': p.get('number', 0),
+                                'level': lv,
+                                'topic': p.get('topic', ''),
+                                'judge_ready': bool(p.get('judge_ready')),
+                                'judge_label': p.get('judge_label', ''),
+                                'sample_count': len(p.get('samples') or []),
+                                'hidden_test_count': len(p.get('tests') or []),
+                                'has_assets': bool(p.get('assets')),
+                                'solved': bool(prog['solved']),
+                                'attempts': int(prog['attempts']),
+                                'excerpt': p.get('body', '')[:80],
+                            })
+                        else:
+                            rows.append({
+                                'type': 'apcs_coding',
+                                'id': p['id'],
+                                'title': p.get('title', p['id']),
+                                'exam': p.get('exam', ''),
+                                'number': p.get('number', 0),
+                                'level': lv,
+                                'topic': p.get('topic', ''),
+                                'content_status': p.get('content_status', ''),
+                                'judge_ready': bool(p.get('judge_ready')),
+                                'judge_label': p.get('judge_label', ''),
+                                'sample_count': len(p.get('samples') or []),
+                                'hidden_test_count': len(p.get('tests') or []),
+                                'asset_count': len(p.get('assets') or []),
+                                'solved': bool(prog['solved']),
+                                'attempts': int(prog['attempts']),
+                                'excerpt': p.get('body', '')[:500],
+                                'website': BASE + '/#apcs',
+                            })
+        if kind in ('all','summary') and not apcs_only_filters:
             with db() as c:
                 for r in c.execute('SELECT id,title,content FROM learning_summaries WHERE user_id=? ORDER BY created DESC',(owner,)):
                     if matches(r['title']+' '+r['content']):rows.append({'type':'summary','id':r['id'],'title':r['title'],'excerpt':r['content'][:500]})
         return {**page(rows,offset,limit),'unavailable':unavailable}
 
     @tool()
-    def read_content(kind: Literal['question','gsat','ctf','term','summary'], id: str,
+    def read_content(kind: Literal['question','gsat','ctf','term','apcs_coding','summary'], id: str,
                      offset: Annotated[int,Field(ge=0)]=0, limit: Annotated[int,Field(ge=1,le=20000)]=10000) -> dict[str, Any]:
-        """Read source data and answers, or a bounded segment of a summary/library description. No learning records are changed."""
+        """Read source data and answers, APCS coding problem statement/samples, or a bounded segment of a summary/library description. No learning records are changed."""
         owner=uid()
         if kind=='question':
             with db() as c:q=question(c,id)
@@ -459,6 +749,33 @@ def install(app, db, user, root, unpack, question, library, analytics):
             text=result.get('body','');result['body']=text[offset:offset+limit]
             result['body_total_chars']=len(text);result['body_next_offset']=offset+limit if offset+limit<len(text) else None
             result['website']=BASE+'/#practice/'+q['subject'];return result
+        if kind=='apcs_coding':
+            from apcs import allowed as apcs_allowed, public_problem as apcs_public_problem
+            with db() as c:
+                if not _has_table(c, 'apcs_versions'):
+                    raise ValueError('找不到 APCS 實作題或無存取權限')
+                row = c.execute('SELECT id, problem_id, content, active FROM apcs_versions WHERE problem_id=? AND active=1', (id,)).fetchone()
+            if not row:
+                raise ValueError('找不到 APCS 實作題或無存取權限')
+            p = json.loads(row['content'])
+            if p.get('kind') != 'coding' or not apcs_allowed(p, owner):
+                raise ValueError('找不到 APCS 實作題或無存取權限')
+            result = apcs_public_problem(row)
+            text = result.get('body', '')
+            result['body'] = text[offset:offset+limit]
+            result['body_total_chars'] = len(text)
+            result['body_next_offset'] = offset + limit if offset + limit < len(text) else None
+            result['test_summary'] = _apcs_test_summary(p)
+            sol = p.get('solution', '')
+            if isinstance(sol, str):
+                sol = sol.replace(str(root), '[伺服器路徑]')
+                result['solution'] = {
+                    'text': sol[offset:offset+limit],
+                    'total_chars': len(sol),
+                    'next_offset': offset + limit if offset + limit < len(sol) else None,
+                }
+            result['website'] = BASE + '/#apcs'
+            return result
         if kind in ('gsat','ctf','term'):
             item=library['get'](id,owner)
             if item['track']!=kind:raise ValueError('資料類型不符')
@@ -519,9 +836,9 @@ def install(app, db, user, root, unpack, question, library, analytics):
             return {'id':id,'name':a['name'],'page':page,'pages':len(doc),'text':text[offset:offset+limit],'total_chars':len(text),'next_offset':offset+limit if offset+limit<len(text) else None,'needs_image':not text.strip()}
 
     @tool(image=True)
-    def read_image(kind: Literal['question','answer','attachment','pdf'],id: str,index: Annotated[int,Field(ge=0)]=0,
+    def read_image(kind: Literal['question','answer','attachment','pdf','apcs_asset'],id: str,index: Annotated[int,Field(ge=0)]=0,
                    page: Annotated[int,Field(ge=1)]=1) -> Image:
-        """Read an authorized question/answer image, image attachment or rendered PDF page. Images bounded to 1600 pixels."""
+        """Read an authorized question/answer image, APCS problem asset image, image attachment or rendered PDF page. Images bounded to 1600 pixels."""
         owner=uid()
         if kind in ('question','answer'):
             with db() as c:q=question(c,id)
@@ -529,6 +846,29 @@ def install(app, db, user, root, unpack, question, library, analytics):
             if index>=len(images):raise ValueError('找不到圖片')
             path=(root/'data/rendered'/images[index]).resolve()
             if not path.is_relative_to((root/'data/rendered').resolve()) or not path.is_file():raise ValueError('圖片缺失')
+        elif kind=='apcs_asset':
+            from apcs import allowed as apcs_allowed
+            with db() as c:
+                if not _has_table(c, 'apcs_versions'):
+                    raise ValueError('找不到圖片')
+                row = c.execute('SELECT content FROM apcs_versions WHERE problem_id=? AND active=1', (id,)).fetchone()
+            if not row:
+                raise ValueError('找不到圖片')
+            p = json.loads(row['content'])
+            if not apcs_allowed(p, owner):
+                raise ValueError('找不到圖片')
+            assets = p.get('assets', [])
+            if index >= len(assets):
+                raise ValueError('找不到圖片')
+            a = assets[index]
+            private_dir = _apcs_private_dir()
+            path = (private_dir / a['path']).resolve()
+            if not path.is_relative_to(private_dir) or not path.is_file():
+                raise ValueError('圖片缺失')
+            if a.get('sha256') and hashlib.sha256(path.read_bytes()).hexdigest() != a['sha256']:
+                raise ValueError('附圖完整性檢查失敗')
+            if path.suffix.lower() not in {'.png','.jpg','.jpeg','.webp','.gif','.bmp','.tif','.tiff'}:
+                raise ValueError('此附件不是支援的圖片')
         else:
             path,_=asset(owner,id,index)
             if kind=='pdf' and path.suffix.lower()!='.pdf':raise ValueError('此附件不是 PDF')
@@ -541,7 +881,7 @@ def install(app, db, user, root, unpack, question, library, analytics):
 
     @tool()
     def read_learning_records(
-        kind: Literal['attempts','sessions','drafts','library_progress','summaries','analytics','vocab_progress','vocab_sessions']='summaries',
+        kind: Literal['attempts','sessions','drafts','library_progress','summaries','analytics','vocab_progress','vocab_sessions','apcs_submissions','apcs_drafts']='summaries',
         offset: Annotated[int,Field(ge=0)]=0,
         limit: Annotated[int,Field(ge=1,le=50)]=20,
         target_user: str = '',
@@ -566,6 +906,12 @@ def install(app, db, user, root, unpack, question, library, analytics):
                     s.pop('questions', None)
                     items.append(s)
                 return {'target_user_id': owner, 'items': items, 'total': total, 'next_offset': offset+len(items) if offset+len(items)<total else None}
+            if kind=='apcs_submissions':
+                items = _apcs_submission_rows(c, owner)
+                return {'target_user_id': owner, **page(items, offset, limit)}
+            if kind=='apcs_drafts':
+                items = _apcs_draft_rows(c, owner)
+                return {'target_user_id': owner, **page(items, offset, limit)}
             if kind=='drafts':rows=c.execute('SELECT d.* FROM drafts d JOIN sessions s ON s.id=d.session_id WHERE s.user_id=? ORDER BY d.updated DESC',(owner,)).fetchall()
             else:
                 table={'attempts':'attempts','sessions':'sessions','library_progress':'library_progress'}[kind]
@@ -1217,6 +1563,254 @@ def install(app, db, user, root, unpack, question, library, analytics):
             'groups': overview['groups'],
             'wrong_words': wrong_words,
             'recent_sessions': recent_sessions,
+        }
+
+    @tool()
+    def list_apcs_coding_problems(
+        query: Annotated[str, Field(max_length=200)] = '',
+        exam: str = '',
+        level: Literal['', '初級', '中級', '中高級', '高級'] = '',
+        topic: str = '',
+        judge_ready: bool | None = None,
+        progress_filter: Literal['all', 'solved', 'attempted', 'unsolved', 'unseen', 'has_draft'] = 'all',
+        target_user: str = '',
+        offset: Annotated[int, Field(ge=0)] = 0,
+        limit: Annotated[int, Field(ge=1, le=100)] = 30,
+    ) -> dict[str, Any]:
+        """List authorized APCS coding problems with level/topic/exam/judge_ready/progress filters and user solve status. Admin may specify target_user."""
+        caller = uid()
+        from apcs import problem_level as apcs_problem_level
+        with db() as c:
+            owner = _resolve_read_target(c, caller, target_user)
+            apcs_rows = _apcs_coding_rows(c, owner)
+            prog_map = _apcs_progress_map(c, owner)
+            draft_pids = (
+                {r['problem_id'] for r in c.execute('SELECT problem_id FROM apcs_drafts WHERE user_id=?', (owner,)).fetchall()}
+                if _has_table(c, 'apcs_drafts') else set()
+            )
+        level_counts: dict[str, int] = {}
+        topics_set: set[str] = set()
+        judge_ready_total = 0
+        solved_total = 0
+        attempted_total = 0
+        with_draft_total = 0
+        filtered: list[dict[str, Any]] = []
+        q_cf = query.strip().casefold()
+        exam_f = exam.strip().casefold()
+        topic_f = topic.strip()
+
+        for _, p in apcs_rows:
+            pid = p['id']
+            lv = apcs_problem_level(p)
+            prog = prog_map.get(pid) or _apcs_empty_progress()
+            has_draft = pid in draft_pids
+            level_counts[lv] = level_counts.get(lv, 0) + 1
+            if p.get('topic'):
+                topics_set.add(p['topic'])
+            if p.get('judge_ready'):
+                judge_ready_total += 1
+            if prog['solved']:
+                solved_total += 1
+            if prog['attempts'] > 0:
+                attempted_total += 1
+            if has_draft:
+                with_draft_total += 1
+
+            if exam_f and not str(p.get('exam', '')).casefold().startswith(exam_f):
+                continue
+            if level and lv != level:
+                continue
+            if topic_f and p.get('topic', '') != topic_f:
+                continue
+            if judge_ready is not None and bool(p.get('judge_ready')) != judge_ready:
+                continue
+            if progress_filter == 'solved' and not prog['solved']:
+                continue
+            if progress_filter == 'attempted' and prog['attempts'] == 0:
+                continue
+            if progress_filter == 'unsolved' and prog['solved']:
+                continue
+            if progress_filter == 'unseen' and (prog['attempts'] > 0 or has_draft):
+                continue
+            if progress_filter == 'has_draft' and not has_draft:
+                continue
+            if q_cf:
+                hay = ' '.join(str(x) for x in (pid, p.get('title', ''), p.get('exam', ''), p.get('topic', ''), lv, p.get('body', '')))
+                if q_cf not in hay.casefold():
+                    continue
+            filtered.append({
+                'id': pid,
+                'title': p.get('title', pid),
+                'exam': p.get('exam', ''),
+                'number': p.get('number', 0),
+                'level': lv,
+                'topic': p.get('topic', ''),
+                'language': p.get('language', 'Python 3'),
+                'content_status': p.get('content_status', ''),
+                'judge_ready': bool(p.get('judge_ready')),
+                'judge_label': p.get('judge_label', ''),
+                'sample_count': len(p.get('samples') or []),
+                'hidden_test_count': len(p.get('tests') or []),
+                'asset_count': len(p.get('assets') or []),
+                'has_draft': has_draft,
+                'progress': prog,
+                'website': BASE + '/#apcs',
+            })
+        return {
+            'target_user_id': owner,
+            'summary': {
+                'total_authorized': len(apcs_rows),
+                'judge_ready': judge_ready_total,
+                'sample_only': len(apcs_rows) - judge_ready_total,
+                'solved': solved_total,
+                'attempted': attempted_total,
+                'with_draft': with_draft_total,
+                'levels': level_counts,
+                'topics': sorted(topics_set),
+            },
+            **page(filtered, offset, limit),
+        }
+
+    @tool()
+    def read_apcs_coding_problem(
+        problem_id: Annotated[str, Field(min_length=1, max_length=100)],
+        include_solution: bool = False,
+        include_draft: bool = True,
+        include_history: bool = True,
+        history_limit: Annotated[int, Field(ge=1, le=30)] = 10,
+        body_offset: Annotated[int, Field(ge=0)] = 0,
+        body_limit: Annotated[int, Field(ge=1, le=20000)] = 10000,
+        target_user: str = '',
+    ) -> dict[str, Any]:
+        """Read an authorized APCS coding problem statement, sample I/O, test summary, and optionally draft/submission history/editorial solution. Hidden test cases are never returned."""
+        caller = uid()
+        from apcs import allowed as apcs_allowed, public_problem as apcs_public_problem
+        with db() as c:
+            owner = _resolve_read_target(c, caller, target_user)
+            if not _has_table(c, 'apcs_versions'):
+                raise ValueError('找不到 APCS 實作題或無存取權限')
+            row = c.execute(
+                'SELECT id, problem_id, content, active FROM apcs_versions WHERE problem_id=? AND active=1',
+                (problem_id,),
+            ).fetchone()
+            if not row:
+                raise ValueError('找不到 APCS 實作題或無存取權限')
+            p = json.loads(row['content'])
+            if p.get('kind') != 'coding' or not apcs_allowed(p, owner):
+                raise ValueError('找不到 APCS 實作題或無存取權限')
+            prog = _apcs_progress_map(c, owner).get(problem_id) or _apcs_empty_progress()
+            draft_out = None
+            if include_draft and _has_table(c, 'apcs_drafts'):
+                drow = c.execute(
+                    'SELECT code, revision, updated FROM apcs_drafts WHERE user_id=? AND problem_id=?',
+                    (owner, problem_id),
+                ).fetchone()
+                if drow:
+                    dcode = drow['code'] or ''
+                    draft_out = {
+                        'revision': int(drow['revision']),
+                        'updated': drow['updated'],
+                        'code_length': len(dcode),
+                        'code': dcode[:20000],
+                        'code_truncated': len(dcode) > 20000,
+                    }
+            subs_out = (
+                _apcs_submission_rows(c, owner, coding_only=True, problem_id=problem_id)[:history_limit]
+                if include_history else []
+            )
+        result = apcs_public_problem(row)
+        body_text = result.get('body', '')
+        result['body'] = body_text[body_offset:body_offset + body_limit]
+        result['body_total_chars'] = len(body_text)
+        result['body_next_offset'] = body_offset + body_limit if body_offset + body_limit < len(body_text) else None
+        result['test_summary'] = _apcs_test_summary(p)
+        result['target_user_id'] = owner
+        result['progress'] = prog
+        result['website'] = BASE + '/#apcs'
+        if include_solution:
+            sol = p.get('solution', '')
+            result['solution'] = sol.replace(str(root), '[伺服器路徑]') if isinstance(sol, str) else ''
+        if include_draft:
+            result['draft'] = draft_out
+        if include_history:
+            result['submissions'] = subs_out
+        return result
+
+    @tool()
+    def get_apcs_coding_records(
+        problem_id: str = '',
+        submission_id: str = '',
+        mode: Literal['', 'sample', 'judge'] = '',
+        verdict: str = '',
+        include_code: bool = False,
+        include_drafts: bool = True,
+        target_user: str = '',
+        offset: Annotated[int, Field(ge=0)] = 0,
+        limit: Annotated[int, Field(ge=1, le=50)] = 20,
+    ) -> dict[str, Any]:
+        """Get a user's APCS coding judging submissions, drafts, and overall solve summary. Admin may specify target_user."""
+        caller = uid()
+        pid_f = problem_id.strip()
+        sid_f = submission_id.strip()
+        with db() as c:
+            owner = _resolve_read_target(c, caller, target_user)
+            apcs_rows = _apcs_coding_rows(c, owner)
+            all_coding_subs = _apcs_submission_rows(c, owner, coding_only=True)
+            filtered_subs = _apcs_submission_rows(
+                c, owner,
+                coding_only=True,
+                problem_id=pid_f,
+                mode=mode,
+                verdict=verdict,
+                submission_id=sid_f,
+                include_code=include_code or bool(sid_f),
+            )
+            if sid_f and not filtered_subs:
+                raise ValueError('找不到此 APCS 提交紀錄或無存取權限')
+            all_drafts = _apcs_draft_rows(c, owner, coding_only=True, include_code=False)
+            drafts = (
+                _apcs_draft_rows(c, owner, coding_only=True, problem_id=pid_f, include_code=bool(pid_f) or include_code)
+                if include_drafts else []
+            )
+            worker_status = {'available': False, 'last_heartbeat': None}
+            if _has_table(c, 'apcs_meta'):
+                hb = c.execute("SELECT value FROM apcs_meta WHERE key='worker'").fetchone()
+                if hb:
+                    try:
+                        hb_data = json.loads(hb['value'])
+                        hb_time = float(hb_data.get('time', 0))
+                        worker_status = {
+                            'available': (time.time() - hb_time) <= 150,
+                            'last_heartbeat': hb_time,
+                        }
+                    except Exception:
+                        pass
+
+        solved_pids = {s['problem_id'] for s in all_coding_subs if s['state'] == 'done' and s['mode'] == 'judge' and s['verdict'] == 'AC'}
+        attempted_pids = {s['problem_id'] for s in all_coding_subs}
+        verdict_counts: dict[str, int] = {}
+        for s in all_coding_subs:
+            v = s['verdict'] or s['state']
+            verdict_counts[v] = verdict_counts.get(v, 0) + 1
+        paged = page(filtered_subs, offset, limit)
+        return {
+            'target_user_id': owner,
+            'summary': {
+                'authorized_coding_problems': len(apcs_rows),
+                'judge_ready_problems': sum(1 for _, p in apcs_rows if p.get('judge_ready')),
+                'solved_problems': len(solved_pids),
+                'attempted_problems': len(attempted_pids),
+                'total_submissions': len(all_coding_subs),
+                'judge_submissions': sum(1 for s in all_coding_subs if s['mode'] == 'judge'),
+                'sample_submissions': sum(1 for s in all_coding_subs if s['mode'] == 'sample'),
+                'verdict_counts': verdict_counts,
+                'draft_count': len(all_drafts),
+                'worker_status': worker_status,
+            },
+            'submissions': paged['items'],
+            'total_submissions_filtered': paged['total'],
+            'next_offset': paged['next_offset'],
+            'drafts': drafts,
         }
 
     # Root path in the mounted application avoids /mcp redirects.

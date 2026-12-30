@@ -1,6 +1,27 @@
 # Study
 
-高二全學年段考與 APCS 類型練習網站：國語文、英語文、數學 A、數學 B、物理、化學、地科、歷史、地理、公民、APCS；另提供國寫完整原卷。使用 nex11 auth 帳號，答案比對判分與非選題自評，網站不呼叫外部 AI API；可透過 MCP 讓 AI 客戶端讀取授權資料並新增學習摘要，見 [MCP.md](MCP.md)。
+整合多階段學習與練習的題庫平台（正式入口 `https://nex11.me/study/`），涵蓋高二全學年段考、學測（111–115）、國中教育會考（104–115）、APCS 觀念與實作（含 gVisor Python 3 評測）、CTF 資安練習、國中英文 1200 單字與機車筆試診斷／補強。
+
+網站沿用 nex11 auth 帳號登入，答案比對判分與非選題自評，不呼叫外部 AI API；可透過 MCP 讓 AI 客戶端讀取授權資料、審核題目、派發測驗與紀錄摘要（見 [MCP.md](MCP.md)）。
+
+> **筆記功能已拆分**：原 Markdown 筆記工作區（`#notes`、`/study/editor/` 與舊筆記 API／MCP 工具）已於 2026-12-21 獨立拆分為 `/home/ubuntu/nex11/note`（入口 `https://nex11.me/note/`、`note.service`、loopback `8161`）。
+
+## 目前功能與入口
+
+| 模組 | 路由 | 說明與目前題庫規模（以 `data/study.db` 快照為準） |
+| --- | --- | --- |
+| 國中 1200 單字 | `/study/#vocab` | 教育部基本 1,262 字／48 主題分組（`vocab.py`、`scripts/import_vocab_1200.py`）；支援單字卡評分、星號、Web Speech API 發音、看英選中／看中選英／聽音選字／混合測驗與錯字本（帳號隔離）。 |
+| 段考練習 | `/study/#practice` | 高二全學年段考（國語文、英語文、數學 A/B、物理、化學、地科、歷史、地理、公民、APCS 原創練習）；支援科目／學期／單元與整卷作答（`ready=2,501`）。 |
+| 會考歷屆 | `/study/#cap` | 國中教育會考 104–115 年 × 5 科，60 份官方試卷、2,699 `ready`、267 閱讀題組與純插圖裁切（含數學非選、排除英聽音檔；103 年為純掃描檔暫未轉入）。匯入與修復腳本見 `scripts/digitize_cap.py`、`scripts/repair_cap_issues.py`。 |
+| 學測刷題與原卷 | `/study/#gsat`、`#gsat-archive` | 111–115 年共 35 份電子化試卷（`ready=1,271`），支援整卷與篩選刷題，並保留 135 份官方原卷 PDF 備查。 |
+| APCS 觀念／實作 | `/study/#apcs` | 觀念題依 Python／C 分類（177 `ready`；含 2016–2017 C 轉 Python 改寫題），程式碼以純文字等寬區塊呈現；實作題共 135 題，支援線上編輯與 `.py`／`.txt` 檔案上傳（≤64 KB、UTF-8 與 NUL byte 檢查），透過 gVisor 隔離 worker 執行評測。 |
+| CTF 資安練習 | `/study/#ctf` | 預設顯示 9 階段／40 題固定 Learning Path（含 12 題自有教材與 8 道服務題），並保留 7 大分類系列（`ctf.json` 277 題，`ready=93` + 自有教材 12 題）。詳見 [docs/CTF_LEARNING_PATH.md](docs/CTF_LEARNING_PATH.md)。 |
+| 機車筆試 | `/study/#motorcycle` | 50 題診斷、50 題弱點補強與 10 題追加練習（`ready=806`）。詳見 [docs/MOTORCYCLE.md](docs/MOTORCYCLE.md)。 |
+| 段考原卷備查 | `/study/#term` | 完整段考 PDF 原卷、附件切換、題號定位與帳號隔離進度草稿（私人存取）。 |
+| AI 指派測驗 | 首頁與 `?session=<id>` | 支援 MCP 派發一般題庫與單字測驗、倒數計時、「沒把握／猜的」與「題目有誤・略過不計分」（略過題自動標記且不計錯）。 |
+| MCP 遠端工具 | `/study/#mcp`、`https://nex11.me/study/mcp` | `study_mcp.py` 提供 **22 個工具**：涵蓋題庫／原卷／CTF／單字／APCS 實作題檢索與讀取、題目批次審核、一般與單字測驗派發及報告查詢、學習摘要保存，以及管理員跨帳號檢視／派卷（非管理員存取他人資料回傳 403）。 |
+
+> 完整題庫驗證狀態、盲測進度、APCS 測資合併進度與待辦事項見 [docs/VERIFICATION_CHECKPOINT_20261228.md](docs/VERIFICATION_CHECKPOINT_20261228.md)。
 
 ## 啟動
 
@@ -36,13 +57,14 @@ gh repo clone yh11011/obsidian-vault /path/to/source -- --depth=1
 
 所有 API（除 login、health）驗證 HS256 JWT、到期時間及 sub。
 
-- `GET /study/api/catalog`、`GET /study/api/questions`：範圍與安全題幹，不含正解。
-- `POST/GET /study/api/sessions`、`GET /study/api/sessions/{id}`：建立、列出與恢復練習。
+- `GET /study/api/catalog`、`GET /study/api/questions`、`GET /study/api/papers`：範圍、安全題幹與整卷清單（支援 `track=term|gsat|apcs|cap`、`semester`、`offset`/`limit`），不含正解；自動排除無正解／`grading='record'` 的選擇題與 `question_audits.audit_status='flagged'` 題目。
+- `POST/GET /study/api/sessions`、`GET /study/api/sessions/{id}`、`GET /study/api/ai-quizzes`：建立、列出與恢復練習（含 AI 指派測驗）。
 - `PUT /study/api/sessions/{id}/drafts/{qid}`：revision 樂觀鎖；衝突回傳 409。
 - `POST /study/api/sessions/{id}/attempts/{qid}`：submission_id 冪等提交。
 - `PATCH /study/api/attempts/{id}`：非選題自評、錯因標記；不能改寫自動判分。
 - `GET /study/api/history`、`GET /study/api/analytics`：私有作答與統計。
 - `GET /study/api/media/{qid}/{question|answer}/{index}`：需登入；答案素材須先提交該題。
+- 專區模組 API：單字 `/study/api/vocab/*`（`vocab.py`）、機車 `/study/api/motorcycle/*`（`motorcycle.py`）、APCS `/study/api/apcs/*`（`apcs.py`、`apcs_worker.py`）、原卷 `/study/api/library/*`（`library.py`）、CTF `/study/api/ctf/*`（`ctf_path.py`、`ctf_learning.py`、`ctf_series.py`）。
 
 單選比對代碼，多選比對集合；部分選對仍判錯，不模擬倒扣。非選填答後自評，pending 不算錯。首次自動判分的不同題目少於 5 題顯示資料不足，至少 5 題且低於 70% 為優先複習。自評、重做、自信與手動錯因分開呈現；無能力診斷推論。
 
@@ -67,43 +89,15 @@ API 測試使用臨時資料庫與測試金鑰。瀏覽器測試啟動 8161 隔�
 
 檢查 `systemctl status study`、`journalctl -u study` 及 `/study/api/health`。未登入 `/study/api/catalog` 應為 401，SPA 與 hashed assets 應為 200。API 回應 no-store，hashed assets 才可長期快取。
 
-## 2026-09 學習系統擴充
+## 2026-09 ～ 2026-12 架構演進摘要
 
-首頁三類：段考、學測、資訊（APCS / CTF），另有 Markdown 筆記。
+首頁整合單字、段考、會考、學測、資訊（APCS / CTF）與機車筆試；原本的 Markdown 筆記功能（`#notes`、`/study/editor/` 與筆記 API／MCP 工具）已於 **2026-12-21** 獨立拆分為 `/home/ubuntu/nex11/note`（`https://nex11.me/note/`、`note.service`、loopback `8161`）。
 
-- `/study/#gsat`：匿名可讀完整學測原卷；111–115 年共 35 份、135 個 PDF。其他參考附件只供 YH。
-- `/study/#ctf`：289 題（含 12 題自有教材）、分類／環境篩選、參賽附件、旗標比對、私有筆記與解答揭露紀錄；目前限 YH。
-- `/study/#notes`：整個私人 Vault 的知識檢視入口：閱讀、全文搜尋、資料夾／標籤／網站分類、全域及鄰近關係圖、最近更新／未分類／孤立筆記／待整理連結。只有分類操作會修改 YAML，正文編輯前往獨立工作區。
-- `/study/editor/`：Obsidian 風格工作區，支援資料夾樹、多筆記分頁、Markdown 編輯／預覽、大綱、反向連結、連結選擇器及改名／搬移／垃圾桶恢復。停筆 2 秒自動同步；每個分頁各自保存草稿，以帳號與固定 ID 隔離，沿用舊路徑草稿。`Ctrl/Cmd+S` 手動同步；預設編輯正文，切換「完整 Markdown」可編輯 YAML。圖片／附件僅呈現文字連結，HTML 不執行。Obsidian 本機仍需既有 Git 同步工具拉取。
-
-- `GET /study/api/me`：Study 本地角色；YH 的 auth sub=1 已登記 admin。私人資源授權依 owner ID，不是所有 admin 或登入者。
-
-匯入腳本：`scripts/import_gsat.py`（需 requests / beautifulsoup4）、`scripts/import_ctf.py`（標準庫）。來源與清單保留於 `data/private`，不放 dist，也不提交版本控制。完整安全與授權判斷見 `docs/SOURCES_AND_RIGHTS.md`、`sandbox/README.md`。
-
-整理與連結探索：屬性與關聯面板依共同標籤、分類及對外連結推薦尚未連結的筆記，並顯示原因；「未連結提及」搜尋其他筆記正文中的標題／檔名，排除 YAML、程式碼、既有連結與垃圾桶，最多顯示 50 處。工作區可開啟並選取提及，再按「將提及連結至…」轉為固定 ID 連結；若已有草稿或來源版本改變，停用此操作並保留草稿。這些探索只讀取 Vault，同意轉換後才會透過既有自動同步儲存。
-
-編輯時輸入 `[[` 可搜尋標題／路徑，以 ↑ ↓ 選擇、Enter 插入、Esc 關閉；僅補全已有固定 ID 的有效筆記。`Ctrl/Cmd+O` 快速切換筆記，`Ctrl/Cmd+B`／`I` 加入粗體／斜體，`Ctrl/Cmd+E` 切換編輯／預覽。
-
-筆記後端使用既有 `gh` 系統授權；GitHub token 不傳給瀏覽器。repo / branch / owner 存於 `data/private/notes-config.json`，原 folder 設定保留但收錄範圍已擴為整個 Vault。非隱藏 `.md` 遞迴收錄，UTF-8 上限 200,000 bytes，排除 symlink 與保留目錄 `Study-Trash`。GitHub 截斷清單不更新索引；離線可看上次索引，不能寫入。
-
-索引及 Git bare 快取存於 `data/private/notes-index.json`、`data/private/notes-vault.git`；不檢出或執行 Vault 程式。Git 全歷史提供每篇最近提交時間，首次建立在背景進行，之後每 15 秒檢查遠端版本。前端只載入索引，正文按需讀取，全文搜尋在後端執行。關係圖用 Canvas，列表與遷移預覽分頁呈現。
-
-固定 ID 存於 YAML `study_id`（UUID），網站分類存於 `study_categories`（字串陣列）；其餘屬性與正文保留。網站新增連結格式 `[[id:UUID|標題]]`，可帶 `#標題` 錨點；改名／搬移不變更 ID。既有 Wiki 與相對 Markdown 連結仍可解析，重名／未找到目標顯示待整理。**ID 連結由網站解析，Obsidian 原生不會自動解析此自訂格式。**
-
-工作區的「固定 ID 導入」先產生差異預覽，確認後才整批套用。無法解析的連結保持原文；重複／無效 ID、無法安全更新的 YAML 與超限筆記不自動修改。多檔案操作建立一個 Git tree／commit，再以 `force:false` 更新分支，衝突不覆寫遠端。整批套用採背景工作，可返回頁面查看結果。保留原／新 commit；需要回復時在本機 Vault 對遷移 commit 執行 `git revert <commit>`，不要強制推送。未完成 ID 導入、仍有路徑反向連結的筆記不能搬移，避免失效。
-
-刪除採軟刪除至 `Study-Trash/<操作UUID>/<原路徑>`，恢復保留 ID，目的路徑已存在時拒絕覆寫。私人索引、預覽、背景工作狀態與 Vault 不提交至 Study repository。測試用隔離資料與 GitHub mock，不寫正式 Vault。
-
-筆記 API（全部要求 Vault 擁有者登入）：
-
-- `GET /study/api/notes`、`GET/PUT /study/api/notes/{path}`：相容檔案清單及安全子路徑讀寫，PUT 保留 SHA 衝突檢查。舊單層檔名仍對應原 folder；新工作區以 `vault_root=true` 明確指定根目錄語意。
-- `GET /study/api/notes/index?q=...&refresh=true`：metadata、圖關係、全文比對及背景更新狀態，無正文；`GET /study/api/notes/by-id/{id}`：ID 讀取。
-- `GET /study/api/notes/mentions?path=...`：未連結提及的正文摘錄、來源 SHA 及 UTF-16 定位範圍；只讀取擁有者的 Vault。
-- `PUT /study/api/notes/categories/{path}`：`{sha, values}`；`POST /study/api/notes/operation`：`{head, action, path, destination}`，action 為 move／delete／restore。
-- `POST /study/api/notes/migration/preview`：基準 commit、token 與變更摘要；`GET /study/api/notes/migration/diff?token=...&path=...`：單篇差異。
-- `POST /study/api/notes/migration/apply?background=true`：`{token}`；`GET /study/api/notes/migration/status?job=...`：進度及原／新 commit。
-
-新增資料表只包含 Study 角色與 library_progress，不更動既有作答。遷移及回復計畫見 `docs/EXPANSION_PLAN.md`。所有 pytest 僅收集 `tests/`，避免執行下載題庫裡的測試檔。
+- **統一題庫索引與單卷增量入庫**：`question_bank.py` 建立 `exam_papers`、`question_passages`、`question_catalog`、`taxonomy_tags` 與 `question_fts`（FTS5 全文檢索），搭配 `scripts/bank_cli.py` 支援單卷原子 Upsert 與 `scripts/digitize_cap.py`／`scripts/repair_cap_issues.py` 處理會考歷屆試題與純插圖裁切；另 `app.py` 的 `import_catalog()` 預設僅於空資料庫或顯式設定 `STUDY_AUTO_IMPORT_CATALOG=1` 時執行，避免服務重啟覆蓋正式題庫。
+- **APCS 沙盒強化與 `.py` 上傳**：`apcs.py` 拒絕 NUL byte（`\x00`）；`apcs_worker.py` 強化 `--ipc=none`、`--ulimit nproc=32:32`、`fsize=1048576:1048576`、`core=0:0`；`scripts/verify_apcs_tests.py` 支援 `--jobs` 平行驗證、`--only`、`--continue-on-error` 與哨兵負對照組；前端 `src/Apcs.tsx` 支援上傳 `.py`／`.txt` 程式碼（≤64 KB）。沙盒整合測試：`STUDY_TEST_APCS_SANDBOX=1 .venv/bin/python -m pytest -q tests/test_apcs_sandbox.py`。
+- **國中英文 1200 單字與跨帳號派卷**：`vocab.py` 與 `scripts/import_vocab_1200.py` 匯入 1,262 筆字彙（48 主題分組）與獨立測驗流程。
+- **MCP 擴充至 22 個工具**：在既有讀取／摘要工具之外，新增題目批次審核與檢索（`batch_read_questions`、`set_question_audit`）、一般與單字測驗派發及檢討（`create_quiz_session`、`list_custom_quizzes`、`get_session_report`、`mark_quiz_reviewed`、`list_study_users`、`list_vocab_groups`、`search_vocab_words`、`create_vocab_quiz_session`、`get_vocab_progress`），以及 APCS 實作題專用工具（`list_apcs_coding_problems`、`read_apcs_coding_problem`、`get_apcs_coding_records`）；`search`、`read_content` 與 `read_image` 同步支援 `apcs_coding` 與 `apcs_asset`。
+- **既有授權與來源規範**：`GET /study/api/me` 回傳 Study 本地角色；私人資源授權依 owner ID。匯入腳本：`scripts/import_gsat.py`、`scripts/import_ctf.py`、`scripts/digitize_cap.py`、`scripts/import_vocab_1200.py`。來源與清單保留於 `data/private`，不放 `dist`，也不提交版本控制。完整安全與授權判斷見 [docs/SOURCES_AND_RIGHTS.md](docs/SOURCES_AND_RIGHTS.md)、[sandbox/README.md](sandbox/README.md)。
 
 ## 從 GitHub checkout 還原
 

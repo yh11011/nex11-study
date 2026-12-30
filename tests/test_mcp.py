@@ -68,12 +68,13 @@ def test_protocol_catalog_and_auth(mcp_client):
     init=rpc(c,'initialize',{'protocolVersion':'2025-11-25','capabilities':{},'clientInfo':{'name':'test','version':'1'}})
     assert init.status_code==200
     tools=rpc(c,'tools/list').json()['result']['tools']
-    assert len(tools)==19
+    assert len(tools)==22
     assert {t['name'] for t in tools if not t['annotations']['readOnlyHint']}=={
         'save_learning_summary', 'set_question_audit', 'create_quiz_session', 'mark_quiz_reviewed', 'create_vocab_quiz_session'
     }
     catalog=data(call(c,'list_catalog',token='two'))
     assert catalog['library']=={'gsat':1,'ctf':0,'term':0}
+    assert catalog['apcs_coding']['total']==0
     assert data(call(c,'search',{'kind':'ctf'},'two'))['items']==[]
     assert call(c,'read_content',{'kind':'ctf','id':'private-ctf'},'two')['isError']
     assert call(c,'read_attachment',{'id':'public-paper','index':1},'two')['isError']
@@ -141,7 +142,7 @@ def test_canonical_endpoint_has_no_redirect(client,monkeypatch):
     r=client.post('/study/mcp',follow_redirects=False,headers={'Authorization':'Bearer isolated','Accept':'application/json, text/event-stream'},json={'jsonrpc':'2.0','id':1,'method':'tools/list'})
     assert r.status_code==200,r.text
     assert r.headers['cache-control']=='no-store'
-    assert len(r.json()['result']['tools'])==19
+    assert len(r.json()['result']['tools'])==22
     r=client.post('/study/mcp',follow_redirects=False,json={})
     assert r.status_code==401 and study_mcp.METADATA in r.headers['www-authenticate']
 
@@ -167,7 +168,7 @@ def test_subdomain_mcp_discovery_and_endpoint(client, monkeypatch):
         json={'jsonrpc':'2.0','id':1,'method':'tools/list'},
     )
     assert ok.status_code == 200, ok.text
-    assert len(ok.json()['result']['tools']) == 19
+    assert len(ok.json()['result']['tools']) == 22
 
 
 def test_audit_search_and_batch_read(mcp_client):
@@ -399,3 +400,243 @@ def test_admin_cross_account_mcp_and_vocab_dispatch(mcp_client):
     rec_u2 = data(call(c, 'read_learning_records', {'kind': 'vocab_sessions', 'target_user': '2'}, 'one'))
     assert rec_u2['target_user_id'] == '2'
     assert rec_u2['total'] >= 2
+
+
+def test_apcs_coding_mcp_catalog_search_read_records_and_isolation(mcp_client, tmp_path, monkeypatch):
+    import hashlib
+    import time
+    from apcs import init_schema as init_apcs_schema, digest as apcs_digest, encoded as apcs_encoded
+
+    c = mcp_client
+    private_dir = tmp_path / 'data/private'
+    monkeypatch.setenv('STUDY_LIBRARY_DIR', str(private_dir))
+    asset_dir = private_dir / 'apcs/assets'
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    # Create a real tiny PNG asset using fitz
+    img_pdf = fitz.open()
+    pg = img_pdf.new_page(width=120, height=80)
+    pg.insert_text((10, 40), 'Matrix Diagram')
+    png_bytes = pg.get_pixmap().tobytes('png')
+    img_pdf.close()
+    asset_path = asset_dir / 'matrix.png'
+    asset_path.write_bytes(png_bytes)
+    asset_sha = hashlib.sha256(png_bytes).hexdigest()
+
+    priv_coding = {
+        'id': 'apcs201603p2',
+        'kind': 'coding',
+        'title': '矩陣轉換 (APCS 2016-03 中級)',
+        'exam': '2016-03',
+        'number': 2,
+        'topic': '陣列與字串',
+        'language': 'Python 3',
+        'content_status': '公開題敘；非官方原卷版本',
+        'visibility': 'private',
+        'owner_user_id': '1',
+        'body': '給定一個二維矩陣，請依操作序列逆推原始矩陣。',
+        'samples': [{'input': '3 2 1\n1 1\n3 1\n1 2\n0\n', 'output': '2 3\n1 3 1\n1 1 2\n'}],
+        'tests': [{'input': 'HIDDEN_IN_SECRET', 'output': 'HIDDEN_OUT_SECRET'}],
+        'test_review': {'hidden': 1, 'sandbox': 'verified', 'test_sha256': 'SECRET_HASH'},
+        'reference_code': 'def secret_ref(): pass',
+        'comparator': 'tokens',
+        'judge_ready': True,
+        'judge_label': 'Study 自建評測',
+        'limits': {'cpu_seconds': 2, 'memory_mib': 256, 'wall_seconds': 5},
+        'solution': '### 解題核心思路\n倒序做逆操作。',
+        'solution_url': 'https://example.test/editorial/p2',
+        'sources': [{'label': 'AACPOJ', 'url': 'https://example.test/p2', 'sha256': 'a' * 64}],
+        'assets': [{'name': '附圖 1', 'path': 'apcs/assets/matrix.png', 'sha256': asset_sha}],
+    }
+    pub_coding = {
+        'id': 'apcs202406p1',
+        'kind': 'coding',
+        'title': '特技表演 (APCS 2024-06 初級)',
+        'exam': '2024-06',
+        'number': 1,
+        'topic': '程式識讀與演算法',
+        'language': 'Python 3',
+        'content_status': '公開題敘；非官方原卷版本',
+        'visibility': 'public',
+        'owner_user_id': '1',
+        'body': '計算最長嚴格遞減子陣列長度。',
+        'samples': [{'input': '5\n5 4 3 6 2\n', 'output': '3\n'}],
+        'tests': [],
+        'comparator': 'tokens',
+        'judge_ready': False,
+        'judge_label': '僅範例試跑',
+        'limits': {'cpu_seconds': 2, 'memory_mib': 256, 'wall_seconds': 5},
+        'solution': '線性掃描計算遞減長度。',
+        'solution_url': 'https://example.test/editorial/202406p1',
+        'sources': [{'label': 'AACPOJ', 'url': 'https://example.test/202406p1', 'sha256': 'b' * 64}],
+        'assets': [],
+    }
+    concept_prob = {
+        'id': 'apcs201603c1',
+        'kind': 'concept',
+        'title': '觀念題 1',
+        'exam': '2016-03',
+        'number': 1,
+        'topic': '程式識讀',
+        'visibility': 'private',
+        'owner_user_id': '1',
+        'body': '此觀念題不應出現在 apcs_coding 中。',
+        'options': ['A', 'B'],
+        'correct': 'A',
+        'sources': [{'label': 'APCS', 'url': 'https://example.test/c1', 'sha256': 'c' * 64}],
+        'assets': [],
+    }
+
+    now = time.time()
+    v_priv = apcs_digest(priv_coding)
+    v_pub = apcs_digest(pub_coding)
+    v_con = apcs_digest(concept_prob)
+
+    with c.store() as db:
+        init_apcs_schema(db)
+        db.execute("INSERT OR REPLACE INTO study_roles(user_id, role, created) VALUES('1', 'admin', 1.0)")
+        db.execute("INSERT OR REPLACE INTO study_users(user_id, username, display_name, role, last_seen) VALUES('1', 'yh', 'YH', 'admin', 100.0)")
+        db.execute("INSERT OR REPLACE INTO study_users(user_id, username, display_name, role, last_seen) VALUES('2', 'yy', 'YY', 'student', 100.0)")
+        for vid, p in ((v_priv, priv_coding), (v_pub, pub_coding), (v_con, concept_prob)):
+            db.execute('INSERT INTO apcs_versions VALUES(?,?,?,1)', (vid, p['id'], apcs_encoded(p)))
+        db.execute(
+            'INSERT INTO apcs_drafts VALUES(?,?,?,?,?)',
+            ('1', 'apcs201603p2', 'print("draft u1")\n', 2, now - 10),
+        )
+        db.execute(
+            'INSERT INTO apcs_drafts VALUES(?,?,?,?,?)',
+            ('2', 'apcs202406p1', 'print("draft u2")\n', 1, now - 5),
+        )
+        db.execute(
+            'INSERT INTO apcs_submissions(id,user_id,request_id,version_id,mode,code,answer,state,result,created,started,finished,runtime) '
+            'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            ('sub-u1-ac', '1', 'req-u1-0001', v_priv, 'judge', 'print("ok")\n', '', 'done',
+             json.dumps({'verdict': 'AC', 'passed': 1, 'total': 1, 'scope': 'judge'}),
+             now - 30, now - 29, now - 28, 'sha256:test'),
+        )
+        db.execute(
+            'INSERT INTO apcs_submissions(id,user_id,request_id,version_id,mode,code,answer,state,result,created,started,finished,runtime) '
+            'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            ('sub-u2-wa', '2', 'req-u2-0001', v_pub, 'sample', 'print(1)\n', '', 'done',
+             json.dumps({'verdict': 'WA', 'passed': 0, 'total': 1, 'scope': 'sample'}),
+             now - 20, now - 19, now - 18, 'sha256:test'),
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO apcs_meta VALUES('worker', ?)",
+            (json.dumps({'time': now, 'runtime': 'sha256:test'}),),
+        )
+
+    # 1. Catalog reflects authorized APCS coding stats only (excludes concept)
+    cat_u1 = data(call(c, 'list_catalog', token='one'))
+    assert 'apcs_coding' in cat_u1['types']
+    assert cat_u1['apcs_coding']['total'] == 2
+    assert cat_u1['apcs_coding']['judge_ready'] == 1
+    assert cat_u1['apcs_coding']['sample_only'] == 1
+    assert cat_u1['apcs_coding']['levels'] == {'初級': 1, '中級': 1}
+    assert set(cat_u1['apcs_coding']['topics']) == {'陣列與字串', '程式識讀與演算法'}
+
+    # Non-owner user '2' only sees public APCS coding problem in catalog
+    cat_u2 = data(call(c, 'list_catalog', token='two'))
+    assert cat_u2['apcs_coding']['total'] == 1
+    assert cat_u2['apcs_coding']['judge_ready'] == 0
+    assert cat_u2['apcs_coding']['exams'] == ['2024-06']
+
+    # 2. search(kind='all') and search(kind='apcs_coding') discovery & filters
+    s_all_u1 = data(call(c, 'search', {'query': '矩陣轉換'}, 'one'))
+    assert any(it['type'] == 'apcs_coding' and it['id'] == 'apcs201603p2' for it in s_all_u1['items'])
+    assert not any(it['id'] == 'apcs201603c1' for it in s_all_u1['items'])
+
+    # Non-owner cannot find private APCS problem via search
+    assert data(call(c, 'search', {'query': '矩陣轉換'}, 'two'))['total'] == 0
+    assert data(call(c, 'search', {'kind': 'apcs_coding'}, 'two'))['total'] == 1
+
+    # Filter by level / judge_ready / year / subject exclusion
+    assert data(call(c, 'search', {'kind': 'all', 'level': '中級', 'judge_ready': True}, 'one'))['total'] == 1
+    assert data(call(c, 'search', {'kind': 'apcs_coding', 'year': 2024, 'compact': True}, 'one'))['items'][0]['id'] == 'apcs202406p1'
+    assert data(call(c, 'search', {'kind': 'all', 'subject': '數學'}, 'one'))['total'] == 0
+    # Never matches hidden test text
+    assert data(call(c, 'search', {'query': 'HIDDEN_IN_SECRET'}, 'one'))['total'] == 0
+
+    # 3. list_apcs_coding_problems with structured filters
+    lst_u1 = data(call(c, 'list_apcs_coding_problems', {}, 'one'))
+    assert lst_u1['summary']['total_authorized'] == 2
+    assert lst_u1['summary']['solved'] == 1
+    assert lst_u1['summary']['with_draft'] == 1
+    assert data(call(c, 'list_apcs_coding_problems', {'progress_filter': 'solved'}, 'one'))['total'] == 1
+    assert data(call(c, 'list_apcs_coding_problems', {'progress_filter': 'has_draft'}, 'one'))['items'][0]['id'] == 'apcs201603p2'
+    assert data(call(c, 'list_apcs_coding_problems', {'exam': '2016'}, 'one'))['items'][0]['id'] == 'apcs201603p2'
+    assert data(call(c, 'list_apcs_coding_problems', {'topic': '陣列與字串', 'level': '中級'}, 'one'))['total'] == 1
+
+    # 4. read_content(kind='apcs_coding') & read_apcs_coding_problem & secret stripping
+    rc = data(call(c, 'read_content', {'kind': 'apcs_coding', 'id': 'apcs201603p2'}, 'one'))
+    assert rc['id'] == 'apcs201603p2'
+    assert len(rc['samples']) == 1
+    assert rc['test_summary']['hidden_test_count'] == 1
+    assert rc['solution']['text'].startswith('### 解題核心思路')
+    serialized_rc = json.dumps(rc, ensure_ascii=False)
+    for forbidden in ('HIDDEN_IN_SECRET', 'HIDDEN_OUT_SECRET', 'SECRET_HASH', 'secret_ref', 'owner_user_id', 'test_review', 'apcs/assets/matrix.png', 'a' * 64):
+        assert forbidden not in serialized_rc
+
+    # read_apcs_coding_problem defaults to hiding solution unless requested
+    rp_no_sol = data(call(c, 'read_apcs_coding_problem', {'problem_id': 'apcs201603p2'}, 'one'))
+    assert 'solution' not in rp_no_sol
+    assert rp_no_sol['draft']['code'] == 'print("draft u1")\n'
+    assert len(rp_no_sol['submissions']) == 1 and rp_no_sol['submissions'][0]['verdict'] == 'AC'
+    assert rp_no_sol['progress']['solved'] is True
+    assert 'tests' not in rp_no_sol and 'reference_code' not in rp_no_sol and 'test_review' not in rp_no_sol
+
+    rp_sol = data(call(c, 'read_apcs_coding_problem', {'problem_id': 'apcs201603p2', 'include_solution': True}, 'one'))
+    assert '倒序做逆操作' in rp_sol['solution']
+
+    # Concept problem is rejected by coding reader
+    assert call(c, 'read_apcs_coding_problem', {'problem_id': 'apcs201603c1'}, 'one')['isError']
+    assert call(c, 'read_content', {'kind': 'apcs_coding', 'id': 'apcs201603c1'}, 'one')['isError']
+
+    # Non-owner blocked from reading private coding problem & its asset image
+    assert call(c, 'read_content', {'kind': 'apcs_coding', 'id': 'apcs201603p2'}, 'two')['isError']
+    assert call(c, 'read_apcs_coding_problem', {'problem_id': 'apcs201603p2'}, 'two')['isError']
+    assert call(c, 'read_image', {'kind': 'apcs_asset', 'id': 'apcs201603p2', 'index': 0}, 'two')['isError']
+
+    # Owner can read APCS asset image
+    img = call(c, 'read_image', {'kind': 'apcs_asset', 'id': 'apcs201603p2', 'index': 0}, 'one')
+    assert not img.get('isError') and img['content'][0]['type'] == 'image'
+
+    # 5. Judging records & drafts via both read_learning_records and get_apcs_coding_records
+    rec_subs = data(call(c, 'read_learning_records', {'kind': 'apcs_submissions'}, 'one'))
+    assert rec_subs['total'] == 1 and rec_subs['items'][0]['id'] == 'sub-u1-ac'
+    rec_drafts = data(call(c, 'read_learning_records', {'kind': 'apcs_drafts'}, 'one'))
+    assert rec_drafts['total'] == 1 and rec_drafts['items'][0]['problem_id'] == 'apcs201603p2'
+
+    apcs_rec_u1 = data(call(c, 'get_apcs_coding_records', {'submission_id': 'sub-u1-ac'}, 'one'))
+    assert apcs_rec_u1['summary']['solved_problems'] == 1
+    assert apcs_rec_u1['summary']['worker_status']['available'] is True
+    assert apcs_rec_u1['submissions'][0]['code'] == 'print("ok")\n'
+
+    # Non-owner cannot inspect user 1's submission_id
+    assert call(c, 'get_apcs_coding_records', {'submission_id': 'sub-u1-ac'}, 'two')['isError']
+
+    # 6. Cross-account admin / non-admin 403 isolation
+    for tool_name, tool_args in (
+        ('list_apcs_coding_problems', {'target_user': '1'}),
+        ('read_apcs_coding_problem', {'problem_id': 'apcs202406p1', 'target_user': '1'}),
+        ('get_apcs_coding_records', {'target_user': '1'}),
+        ('read_learning_records', {'kind': 'apcs_submissions', 'target_user': '1'}),
+        ('read_learning_records', {'kind': 'apcs_drafts', 'target_user': '1'}),
+    ):
+        res_denied = call(c, tool_name, tool_args, 'two')
+        assert res_denied['isError'] and '403' in str(res_denied)
+
+    # Admin ('1') can inspect user '2' ('yy') records & drafts
+    admin_u2_list = data(call(c, 'list_apcs_coding_problems', {'target_user': 'yy'}, 'one'))
+    assert admin_u2_list['target_user_id'] == '2'
+    assert admin_u2_list['total'] == 1 and admin_u2_list['items'][0]['id'] == 'apcs202406p1'
+
+    admin_u2_rec = data(call(c, 'get_apcs_coding_records', {'target_user': '2', 'mode': 'sample', 'verdict': 'WA', 'include_code': True}, 'one'))
+    assert admin_u2_rec['target_user_id'] == '2'
+    assert admin_u2_rec['total_submissions_filtered'] == 1
+    assert admin_u2_rec['submissions'][0]['code'] == 'print(1)\n'
+    assert len(admin_u2_rec['drafts']) == 1 and admin_u2_rec['drafts'][0]['problem_id'] == 'apcs202406p1'
+
+    # 7. Pure reads did not mutate apcs_submissions or apcs_drafts
+    with c.store() as db:
+        assert db.execute('SELECT count(*) FROM apcs_submissions').fetchone()[0] == 2
+        assert db.execute('SELECT count(*) FROM apcs_drafts').fetchone()[0] == 2
